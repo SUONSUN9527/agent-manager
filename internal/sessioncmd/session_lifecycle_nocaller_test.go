@@ -36,7 +36,7 @@ func TestLifecycleCommandsRunWithNoCallingSession(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Archive with no caller: %v", err)
 	}
-	if !archived.Archived {
+	if !archived.Archived || archived.Running || h.driver.Exists(created.ID) {
 		t.Fatalf("archived session = %+v", archived)
 	}
 	restored, err := h.sessions.Archive("", created.ID, false)

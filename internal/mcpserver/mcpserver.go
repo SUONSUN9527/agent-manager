@@ -565,9 +565,10 @@ func newServerWithMailbox(sessionID, version string, proactive bool, terminals t
 	addTool(server, noCaller, &mcp.Tool{
 		Name: "archive_session",
 		Description: "File a finished session out of the active list, or restore an archived one with archived false. " +
-			"Use it to keep the user's list readable once a session's work is done; the row and its last screen are kept, and a running pane keeps running. " +
+			"Use it to keep the user's list readable once a session's work is done. Archiving stops the session and its terminals the way the user's archive key does, keeping the row, its last screen and its conversation; " +
+			"a session still working is cut off, so archive only finished work. A restored session comes back stopped, and revive_session resumes it. " +
 			"To archive yourself, call archive_self.",
-		Annotations: toolAnnotations(false, false, false),
+		Annotations: toolAnnotations(false, true, false),
 	}, func(ctx context.Context, req *mcp.CallToolRequest, args archiveSessionArgs) (*mcp.CallToolResult, sessioncmd.Session, error) {
 		archived := true
 		if args.Archived != nil {

@@ -194,6 +194,17 @@ func FollowConversation(st *store.Store, hookManager *hooks.Manager, reader *con
 	return sess, err
 }
 
+// followRunning reads the conversation a live agent is on before its pane
+// stops. Some CLIs keep it only while they run, and no manager screen may be
+// open to have followed it.
+func (l *Lifecycle) followRunning(sess store.Session) (store.Session, error) {
+	tool, known := l.runtime.Config.CLIs[sess.Tool]
+	if !known || !l.runtime.Driver.Exists(sess.ID) {
+		return sess, nil
+	}
+	return FollowConversation(l.runtime.Store, l.runtime.Hooks, &conversation.Reader{}, sess, tool)
+}
+
 // closingAgentWait is how long a revive gives an agent still closing, which
 // for Hermes means writing the conversation it was on, within 200ms of a
 // kill.

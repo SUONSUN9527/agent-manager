@@ -64,23 +64,120 @@ func TestSessionsArchiveHidesAndRestores(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Archive: %v", err)
 	}
-	if !archived.Archived || !archived.Running {
-		t.Fatalf("archiving must not stop the pane: %+v", archived)
+	if !archived.Archived || archived.Running {
+		t.Fatalf("archiving must stop the pane: %+v", archived)
 	}
 	stored, err := h.store.Get(created.ID)
 	if err != nil || !stored.Archived {
 		t.Fatalf("stored archived = %+v err=%v", stored, err)
 	}
+	// Restore only files the row back; Revive starts it again.
 	restored, err := h.sessions.Archive(h.caller.ID, created.ID, false)
 	if err != nil {
 		t.Fatalf("restore: %v", err)
 	}
-	if restored.Archived {
+	if restored.Archived || restored.Running || h.driver.Exists(created.ID) {
 		t.Fatalf("restored session = %+v", restored)
 	}
 	if _, err := h.sessions.Archive(h.caller.ID, h.caller.ID, true); err == nil || !strings.Contains(err.Error(), "archive_self") {
 		t.Fatalf("archiving itself = %v, want archive_self named", err)
 	}
+}
+
+// The CLI and MCP archive end the pane the way the manager's archive key
+// does, keeping the last screen for the archived row.
+func TestSessionsArchiveStopsTheRunningPane(t *testing.T) {
+	h := newSessionHarness(t)
+	created, err := h.sessions.Create(h.caller.ID, CreateSessionOptions{Name: "worker", Prompt: "ARCHIVE-SNAPSHOT"})
+	if err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+	waitForSessionOutput(t, h.sessions, h.caller.ID, created.ID, "ARCHIVE-SNAPSHOT")
+
+	archived, err := h.sessions.Archive(h.caller.ID, created.ID, true)
+	if err != nil {
+		t.Fatalf("Archive: %v", err)
+	}
+	snapshot, err := h.store.Snapshot(created.ID)
+	if err != nil || !strings.Contains(snapshot, "ARCHIVE-SNAPSHOT") {
+		t.Fatalf("archive must keep the last screen, got %q err=%v", snapshot, err)
+	}
+	stored, err := h.store.Get(created.ID)
+	if err != nil {
+		t.Fatalf("Get: %v", err)
+	}
+	if !archived.Archived || !stored.Archived {
+		t.Fatalf("archived = %+v stored = %+v", archived, stored)
+	}
+	if archived.Running || h.driver.Exists(created.ID) || stored.Status != status.Dead {
+		t.Fatalf("archive left the pane running: running=%v pane exists=%v stored status=%v", archived.Running, h.driver.Exists(created.ID), stored.Status)
+	}
+}
+
+// Archive takes the terminals nested under the session with it, as the
+// archive key does.
+func TestSessionsArchiveStopsTheTerminalsUnderIt(t *testing.T) {
+	h := newSessionHarness(t)
+	worker, terminal := newWorkerWithTerminal(t, h)
+	if _, err := h.sessions.Archive(h.caller.ID, worker.ID, true); err != nil {
+		t.Fatalf("Archive: %v", err)
+	}
+	for _, id := range []string{worker.ID, terminal.ID} {
+		if h.driver.Exists(id) {
+			t.Fatalf("%s still has a pane", id)
+		}
+		stored, err := h.store.Get(id)
+		if err != nil || !stored.Archived {
+			t.Fatalf("%s stored = %+v err=%v, want it archived", id, stored, err)
+		}
+	}
+	if stored, err := h.store.Get(worker.ID); err != nil || stored.Status != status.Dead {
+		t.Fatalf("worker stored = %+v err=%v, want it dead", stored, err)
+	}
+}
+
+// A terminal archiving the session it hangs under would stop itself with it.
+func TestSessionsArchiveRefusesATerminalItsParent(t *testing.T) {
+	h := newSessionHarness(t)
+	worker, terminal := newWorkerWithTerminal(t, h)
+	if _, err := h.sessions.Archive(terminal.ID, worker.ID, true); err == nil || !strings.Contains(err.Error(), "nested under") {
+		t.Fatalf("a terminal archiving its parent = %v, want a refusal", err)
+	}
+	for _, id := range []string{worker.ID, terminal.ID} {
+		stored, err := h.store.Get(id)
+		if err != nil || stored.Archived {
+			t.Fatalf("a refused archive must leave %s unarchived: %+v %v", id, stored, err)
+		}
+		if !h.driver.Exists(id) {
+			t.Fatalf("a refused archive must leave %s running", id)
+		}
+	}
+}
+
+// Archive reads the conversation a running agent holds before it stops the
+// pane, so restoring and reviving the row resumes it.
+func TestSessionsArchiveFollowsTheConversationTheAgentHolds(t *testing.T) {
+	testenv.SkipPOSIXShell(t)
+	h := newSessionHarness(t)
+	holdConversation(t, h)
+	created, err := h.sessions.Create(h.caller.ID, CreateSessionOptions{Name: "holder", Tool: "holder"})
+	if err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+	waitForSessionOutput(t, h.sessions, h.caller.ID, created.ID, "holding")
+	if _, err := h.sessions.Archive(h.caller.ID, created.ID, true); err != nil {
+		t.Fatalf("Archive: %v", err)
+	}
+	if got := storedConversation(t, h.store, created.ID); got != "conv-held" {
+		t.Fatalf("after the archive the row is on %q, want conv-held", got)
+	}
+	if _, err := h.sessions.Archive(h.caller.ID, created.ID, false); err != nil {
+		t.Fatalf("restore: %v", err)
+	}
+	if _, err := h.sessions.Revive(h.caller.ID, created.ID); err != nil {
+		t.Fatalf("Revive: %v", err)
+	}
+	waitForSessionOutput(t, h.sessions, h.caller.ID, created.ID, "resumed conv-held")
 }
 
 // An agent that exits leaves its window open on the shell it was launched
@@ -255,11 +352,10 @@ func TestReviveResumesTheConversationTheAgentReported(t *testing.T) {
 	waitForSessionOutput(t, h.sessions, h.caller.ID, created.ID, fmt.Sprintf("resumed conv-switched launch=%d", store.LaunchStamp(stored.AgentLaunchedAt)))
 }
 
-// Muse names its conversation only in a file it holds open while it runs,
-// and no manager screen may be open to have read it before the kill.
-func TestKillFollowsTheConversationTheAgentHolds(t *testing.T) {
-	testenv.SkipPOSIXShell(t)
-	h := newSessionHarness(t)
+// holdConversation gives h a holder CLI that, like Muse, names its
+// conversation, conv-held, only in a file it holds open while it runs.
+func holdConversation(t *testing.T, h *sessionHarness) {
+	t.Helper()
 	held := filepath.Join(t.TempDir(), "muse", "sessions", "conv-held.json")
 	testenv.Must(t, os.MkdirAll(filepath.Dir(held), 0o755))
 	h.sessions.loadConfig = testConfigLoader(t, sessionConfig+`
@@ -269,6 +365,14 @@ resume_by_id_command = "echo resumed {id}"
 session_report = "muse"
 default_status = "idle"
 `)
+}
+
+// Muse names its conversation only in a file it holds open while it runs,
+// and no manager screen may be open to have read it before the kill.
+func TestKillFollowsTheConversationTheAgentHolds(t *testing.T) {
+	testenv.SkipPOSIXShell(t)
+	h := newSessionHarness(t)
+	holdConversation(t, h)
 	created, err := h.sessions.Create(h.caller.ID, CreateSessionOptions{Name: "holder", Tool: "holder"})
 	if err != nil {
 		t.Fatalf("Create: %v", err)

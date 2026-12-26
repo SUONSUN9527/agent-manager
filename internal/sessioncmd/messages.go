@@ -18,9 +18,9 @@ import (
 )
 
 // deliverable refuses a target the manager would never type into. An
-// archived session keeps its pane, so it looks reachable, but the poller
-// skips archived rows and a message queued for one would sit unread until
-// the queue filled up.
+// archived row can still hold a live pane when an earlier release archived
+// it, so it looks reachable, but the poller skips archived rows and a
+// message queued for one would sit unread until the queue filled up.
 func (r *runtime) deliverable(target store.Session) error {
 	if !r.driver.Exists(target.ID) {
 		return fmt.Errorf("session %s is not running; revive it with %s first", target.ID, r.words.Revive)

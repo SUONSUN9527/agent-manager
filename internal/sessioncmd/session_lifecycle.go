@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/YoanWai/agent-manager/internal/conversation"
 	"github.com/YoanWai/agent-manager/internal/git"
 	"github.com/YoanWai/agent-manager/internal/store"
 )
@@ -33,12 +32,7 @@ func (s *Sessions) Kill(sessionID, targetID string) (Session, error) {
 	if err != nil {
 		return Session{}, err
 	}
-	// Some CLIs keep the conversation they are on only while they run,
-	// and no manager screen may be open to have followed it.
-	var followErr error
-	if tool, known := runtime.cfg.CLIs[target.Tool]; known && runtime.driver.Exists(target.ID) {
-		target, followErr = FollowConversation(runtime.store, lifecycle.runtime.Hooks, &conversation.Reader{}, target, tool)
-	}
+	target, followErr := lifecycle.followRunning(target)
 	killed, err := lifecycle.Kill(target)
 	if err != nil {
 		return Session{}, err
@@ -138,9 +132,10 @@ func (s *Sessions) ReviveConversation(sessionID, targetID, resume string) (Sessi
 	return result, nil
 }
 
-// Archive parks a session out of the active list, or restores it. A live
-// pane keeps running; archiving only changes where the row is filed, and
-// the last screen is captured first so an archived row still shows one.
+// Archive stops a session and its nested terminals the way the archive key
+// does and files the row out of the active list, keeping its last screen
+// and conversation. Restore puts the row back on the list stopped, for
+// Revive.
 func (s *Sessions) Archive(sessionID, targetID string, archived bool) (Session, error) {
 	request := ArchiveRequest{CallerID: sessionID, TargetID: targetID, Archived: archived, Words: s.words}
 	if s.archiveOwner != nil {

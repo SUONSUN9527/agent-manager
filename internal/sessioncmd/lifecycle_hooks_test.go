@@ -181,6 +181,28 @@ func TestLifecycleHooksCoverReviveRestartArchiveRestoreDeleteAndAfterTurn(t *tes
 	}
 }
 
+// An agent's archive stops the pane the way the archive key does, so its
+// subscribers see the stop before the archive.
+func TestLifecycleHooksAgentArchiveStopsThePaneFirst(t *testing.T) {
+	h := newSessionHarness(t)
+	created, err := h.sessions.Create(h.caller.ID, CreateSessionOptions{Name: "worker"})
+	testenv.Must(t, err)
+	lifecycle, rec := recordingLifecycle(t, h)
+	rec.Reset()
+	if _, err := lifecycle.SetArchivedForSession(h.caller.ID, created.ID, true, MCPVocabulary()); err != nil {
+		t.Fatal(err)
+	}
+	got := eventNames(rec.Events())
+	want := []string{
+		lifecyclehook.EventSessionKill + ":" + lifecyclehook.ReasonArchive,
+		lifecyclehook.EventSessionState + ":",
+		lifecyclehook.EventSessionArchive + ":" + lifecyclehook.ReasonAgent,
+	}
+	if !slices.Equal(got, want) {
+		t.Fatalf("agent archive events = %q, want %q", got, want)
+	}
+}
+
 func TestLifecycleHooksArchiveAGroup(t *testing.T) {
 	h := newSessionHarness(t)
 	testenv.Must(t, h.store.CreateGroup("hooks", t.TempDir()))
