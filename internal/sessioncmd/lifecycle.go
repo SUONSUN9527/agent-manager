@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/YoanWai/agent-manager/internal/config"
+	"github.com/YoanWai/agent-manager/internal/conversation"
 	"github.com/YoanWai/agent-manager/internal/launch"
 	"github.com/YoanWai/agent-manager/internal/lifecyclehook"
 	"github.com/YoanWai/agent-manager/internal/status"
@@ -524,34 +525,64 @@ func (l *Lifecycle) launchExisting(sess store.Session, tool config.CLI, baseComm
 	return RelaunchResult{Session: sess, LaunchedAt: launchedAt, Degraded: degraded, LabelError: labelErr, Warning: warning}, nil
 }
 
-// SetArchivedForSession implements agent-command archive policy: one target,
-// no self-archive, and no pane termination.
+// SetArchivedForSession takes the archive and restore keys' steps on the
+// target and the terminals nested under it, for a caller outside the
+// manager's screen. The archive stops every pane it files away, so neither
+// the caller nor a terminal nested under the target may archive it: that
+// would end the pane running this command before the turn that asked for it
+// does.
 func (l *Lifecycle) SetArchivedForSession(callerID, targetID string, archived bool, words Vocabulary) (Session, error) {
 	runtime := runtime{cfg: l.runtime.Config, words: words, store: l.runtime.Store, driver: l.runtime.Driver}
-	if _, err := runtime.optionalCaller(callerID); err != nil {
+	caller, err := runtime.optionalCaller(callerID)
+	if err != nil {
 		return Session{}, err
 	}
 	target, err := runtime.agent(targetID)
 	if err != nil {
 		return Session{}, err
 	}
-	if target.ID == callerID && archived {
+	if archived && (target.ID == callerID || (caller.ParentID != "" && caller.ParentID == target.ID)) {
 		return Session{}, fmt.Errorf("a session archives itself with %s, which waits for this turn to end", words.ArchiveSelf)
 	}
-	running := l.runtime.Driver.Exists(target.ID)
-	if archived && running {
-		if pane, err := l.runtime.Driver.CapturePane(target.ID); err == nil && pane != "" {
-			if err := l.runtime.Snapshot(target.ID, pane); err != nil {
-				return Session{}, err
-			}
-		}
+	if !archived && !target.Archived {
+		return runtime.sessionInfo(target, l.runtime.Driver.Exists(target.ID), false), nil
 	}
-	if err := l.runtime.Store.SetArchived(target.ID, archived); err != nil {
+	children, err := l.runtime.Store.Children(target.ID)
+	if err != nil {
 		return Session{}, err
 	}
-	target.Archived = archived
-	l.emitArchived(target, lifecyclehook.ReasonAgent, archived)
-	return runtime.sessionInfo(target, running, false), nil
+	family := append([]store.Session{target}, children...)
+	if !archived {
+		var rows []store.Session
+		for _, sess := range family {
+			if sess.Archived {
+				rows = append(rows, sess)
+			}
+		}
+		result, err := l.RestoreForHuman(ArchiveSelection{Sessions: rows, Reason: lifecyclehook.ReasonAgent}, PaneSize{})
+		if err != nil {
+			return Session{}, err
+		}
+		restored := result.Sessions[0]
+		return runtime.sessionInfo(restored, l.runtime.Driver.Exists(restored.ID), false), nil
+	}
+	// Some CLIs keep the conversation they are on only while they run,
+	// and no manager screen may be open to have followed it.
+	var followErr error
+	if tool, known := l.runtime.Config.CLIs[target.Tool]; known && l.runtime.Driver.Exists(target.ID) {
+		if err := l.requireHooks(); err != nil {
+			return Session{}, err
+		}
+		family[0], followErr = FollowConversation(l.runtime.Store, l.runtime.Hooks, &conversation.Reader{}, target, tool)
+	}
+	result, err := l.ArchiveForHuman(ArchiveSelection{Sessions: family, Reason: lifecyclehook.ReasonAgent})
+	if err != nil {
+		return Session{}, err
+	}
+	if followErr != nil {
+		return Session{}, fmt.Errorf("archived %s, but could not read which conversation it was on: %w", target.Name, followErr)
+	}
+	return runtime.sessionInfo(result.Sessions[0], false, false), nil
 }
 
 // ArchiveForHuman preserves the interactive action: capture every live pane
@@ -660,7 +691,7 @@ func (l *Lifecycle) RestoreForHuman(selection ArchiveSelection, pane PaneSize) (
 				return partial(), err
 			}
 			restored[len(restored)-1].Archived = false
-			l.emitArchived(restored[len(restored)-1], lifecyclehook.ReasonUser, false)
+			l.emitArchived(restored[len(restored)-1], selection.Reason, false)
 		}
 	}
 	if selection.GroupPath != "" {
@@ -672,7 +703,7 @@ func (l *Lifecycle) RestoreForHuman(selection ArchiveSelection, pane PaneSize) (
 		for i := range restored {
 			restored[i].Archived = false
 		}
-		l.emitGroupChange(selection.GroupPath, before, beforeErr, false, lifecyclehook.ReasonUser, restored)
+		l.emitGroupChange(selection.GroupPath, before, beforeErr, false, selection.Reason, restored)
 	}
 	return partial(), nil
 }

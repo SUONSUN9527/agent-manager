@@ -123,7 +123,7 @@ func Run(services Services, request Request) (Result, error) {
 			for _, sess := range target.Sessions {
 				wasDead[sess.ID] = !services.Driver.Exists(sess.ID)
 			}
-			result.Archive, operationErr = services.Lifecycle.RestoreForHuman(sessioncmd.ArchiveSelection{Sessions: target.Sessions, GroupPath: target.Path}, request.Pane)
+			result.Archive, operationErr = services.Lifecycle.RestoreForHuman(sessioncmd.ArchiveSelection{Sessions: target.Sessions, GroupPath: target.Path, Reason: lifecyclehook.ReasonUser}, request.Pane)
 			for _, sess := range result.Archive.Sessions {
 				if wasDead[sess.ID] && services.Driver.Exists(sess.ID) {
 					result.Launches = append(result.Launches, Relaunch{sess.ID, sessioncmd.RelaunchResult{LaunchedAt: sess.AgentLaunchedAt}})
