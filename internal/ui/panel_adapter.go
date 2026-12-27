@@ -1,9 +1,8 @@
 package ui
 
 import (
+	"cmp"
 	"fmt"
-	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 
@@ -28,7 +27,6 @@ type panelState struct {
 	// live is the open panel, nil while the preview shows.
 	live  *plugin.Live
 	drawn plugin.Drawn
-	world plugin.World
 	// cursor is the line the keys act on, top the first one shown.
 	cursor, top int
 }
@@ -41,42 +39,12 @@ type panelMsg struct {
 	drawn plugin.Drawn
 }
 
-// loadPanels takes the panels from the user's plugin folder. A key the list or
-// another panel already has leaves the later panel out.
-func (m *Model) loadPanels() {
-	if m.services.configDir == "" {
-		return
-	}
-	panels, err := plugin.Panels(os.DirFS(filepath.Join(m.services.configDir, "plugins")))
-	if err != nil {
-		m.reportErr("reading plugins: " + err.Error())
-		return
-	}
-	for _, p := range panels {
-		if owner, taken := m.panelKeyOwner(p.Key); taken {
-			p.Refused(fmt.Errorf("plugin %q is left out: its key %q already belongs to %s", p.Name, p.Key, owner))
-			continue
-		}
-		m.panel.offered = append(m.panel.offered, p)
-	}
-}
-
-// panelKeyOwner is what a key a panel wants already belongs to.
-func (m *Model) panelKeyOwner(key string) (string, bool) {
-	for _, other := range m.panel.offered {
-		if other.Key == key {
-			return "plugin " + other.Name, true
-		}
-	}
-	return m.services.listKeys.ActionFor(key)
-}
-
 // panelToggle opens the panel whose key was pressed, or gives the open one the
 // keyboard. A key the list has since been given stays the list's.
 func (m *Model) panelToggle(msg tea.KeyMsg) (tea.Cmd, bool) {
 	key := keybind.Normalize(msg.String())
 	i := slices.IndexFunc(m.panel.offered, func(p plugin.Panel) bool { return p.Key == key })
-	if _, taken := m.services.listKeys.ActionFor(key); i < 0 || taken || m.rail.Busy() {
+	if _, taken := m.listKeys().ActionFor(key); i < 0 || taken || m.rail.Busy() {
 		return nil, false
 	}
 	m.gens.foreground++
@@ -90,8 +58,8 @@ func (m *Model) panelToggle(msg tea.KeyMsg) (tea.Cmd, bool) {
 	}
 	m.closePanel()
 	m.takePanelKeys()
-	m.panel.world = m.panelWorld()
-	m.panel.live = m.panel.offered[i].Open(m.panel.world)
+	m.added.world = m.pluginWorld()
+	m.panel.live = m.panel.offered[i].Open(m.added.world)
 	return nextPanel(m.panel.live), true
 }
 
@@ -130,31 +98,46 @@ func nextPanel(live *plugin.Live) tea.Cmd {
 	}
 }
 
-// syncPanel tells the open panel what changed in the list.
-func (m *Model) syncPanel() {
-	if m.panel.live == nil {
+// syncPlugins tells the plugins that are running what changed in the list.
+func (m *Model) syncPlugins() {
+	if m.panel.live == nil && len(m.added.lists) == 0 {
 		return
 	}
-	world := m.panelWorld()
-	if world.Selected != m.panel.world.Selected || !slices.Equal(world.Sessions, m.panel.world.Sessions) {
-		m.panel.world = world
+	world := m.pluginWorld()
+	if world.Selected == m.added.world.Selected && slices.Equal(world.Sessions, m.added.world.Sessions) {
+		return
+	}
+	m.added.world = world
+	if m.panel.live != nil {
 		m.panel.live.See(world)
+	}
+	for _, added := range m.added.lists {
+		if added.live != nil && !added.off {
+			added.live.See(world)
+		}
 	}
 }
 
-func (m *Model) panelWorld() plugin.World {
-	world := plugin.World{Sessions: make([]plugin.Session, 0, len(m.workspace.sessions))}
+// pluginWorld is the agents' sessions in the order of the list.
+func (m *Model) pluginWorld() plugin.World {
+	ids := m.rail.ListedAgentIDs()
+	at := make(map[string]int, len(ids))
+	for i, id := range ids {
+		at[id] = i
+	}
+	world := plugin.World{Sessions: make([]plugin.Session, 0, len(ids))}
 	if sess, ok := m.selected(); ok {
 		world.Selected = sess.ID
 	}
 	for _, sess := range m.workspace.sessions {
-		if sess.Archived || sess.Tool == config.TerminalTool {
+		if _, listed := at[sess.ID]; !listed || sess.Archived {
 			continue
 		}
 		world.Sessions = append(world.Sessions, plugin.Session{
 			ID: sess.ID, Name: m.displayName(sess), Tool: sess.Tool, Status: sess.Status, Directory: m.sessionDir(sess), Group: sess.Group,
 		})
 	}
+	slices.SortFunc(world.Sessions, func(a, b plugin.Session) int { return at[a.ID] - at[b.ID] })
 	return world
 }
 
@@ -162,6 +145,9 @@ func (m *Model) routePanelMsg(msg tea.Msg) (tea.Model, tea.Cmd, bool) {
 	drew, ok := msg.(panelMsg)
 	if !ok {
 		return nil, nil, false
+	}
+	if i := slices.IndexFunc(m.added.lists, func(added *addedList) bool { return added.live == drew.from }); i >= 0 {
+		return routed(m, m.takeCells(m.added.lists[i], drew.drawn))
 	}
 	if drew.from != m.panel.live {
 		return routed(m, nil)
@@ -175,15 +161,25 @@ func (m *Model) routePanelMsg(msg tea.Msg) (tea.Model, tea.Cmd, bool) {
 	if drew.drawn.Err != nil {
 		m.reportErr(drew.drawn.Err.Error())
 	}
-	cmds := []tea.Cmd{nextPanel(m.panel.live)}
-	for _, request := range drew.drawn.Requests {
-		cmds = append(cmds, m.runPanelRequest(request))
-	}
-	return routed(m, tea.Batch(cmds...))
+	return routed(m, tea.Batch(append(m.runPanelRequests(m.panel.live, drew.drawn.Requests), nextPanel(m.panel.live))...))
 }
 
-func (m *Model) runPanelRequest(request any) tea.Cmd {
+func (m *Model) runPanelRequests(from *plugin.Live, requests []any) []tea.Cmd {
+	var cmds []tea.Cmd
+	for _, request := range requests {
+		cmds = append(cmds, m.runPanelRequest(from, request))
+	}
+	return cmds
+}
+
+func (m *Model) runPanelRequest(from *plugin.Live, request any) tea.Cmd {
 	switch request := request.(type) {
+	case plugin.Select:
+		_, cmd, err := m.bringForward(request.ID, forwardSelect)
+		if err != nil {
+			m.reportErr(err.Error())
+		}
+		return cmd
 	case plugin.Focus:
 		_, cmd, err := m.bringForward(request.ID, forwardOpen)
 		if err != nil {
@@ -191,12 +187,11 @@ func (m *Model) runPanelRequest(request any) tea.Cmd {
 		}
 		return cmd
 	case plugin.Spawn:
-		return m.spawnForPanel(request)
+		return m.spawnForPanel(from, request)
 	case plugin.Confirm:
 		if m.listClear() && m.quick() == nil {
-			live := m.panel.live
 			question := presentation.EscapeControlsInline(request.Question)
-			m.push(uidialogs.NewConfirmSurface(panelConfirm{m, live, request}, uidialogs.Confirm{Label: question}, m.prefs.glyphMode))
+			m.push(uidialogs.NewConfirmSurface(panelConfirm{m, from, request}, uidialogs.Confirm{Label: question}, m.prefs.glyphMode))
 		}
 	}
 	return nil
@@ -204,13 +199,13 @@ func (m *Model) runPanelRequest(request any) tea.Cmd {
 
 // spawnForPanel starts a session next to the selected one: in its group, with
 // that group's environment.
-func (m *Model) spawnForPanel(asked plugin.Spawn) tea.Cmd {
+func (m *Model) spawnForPanel(from *plugin.Live, asked plugin.Spawn) tea.Cmd {
 	names, index := m.cachedDefaultToolSelection()
 	if asked.Tool == "" && len(names) > 0 {
 		asked.Tool = names[index]
 	}
 	if !slices.Contains(names, asked.Tool) {
-		m.reportErr(fmt.Sprintf("%s asked for a session with %q, which is not an enabled CLI", m.panel.live.Title, asked.Tool))
+		m.reportErr(fmt.Sprintf("%s asked for a session with %q, which is not an enabled CLI", from.Plugin, asked.Tool))
 		return nil
 	}
 	sess, _ := m.selected()
@@ -233,7 +228,7 @@ type panelConfirm struct {
 }
 
 func (r panelConfirm) Paint(_, question, consequence string, _ bool, _ string) string {
-	return r.confirmCard(presentation.EscapeControlsInline(r.live.Title), question, consequence, false, "yes")
+	return r.confirmCard(presentation.EscapeControlsInline(cmp.Or(r.live.Title, r.live.String())), question, consequence, false, "yes")
 }
 
 func (r panelConfirm) Run() tea.Cmd {
@@ -295,7 +290,7 @@ func (m *Model) panelKey(msg tea.KeyMsg) (bool, tea.Cmd) {
 			return true, nil
 		}
 		// The rest of the list's keys act on a row the user is not looking at.
-		action, _ := m.services.listKeys.ActionFor(key)
+		action, _ := m.listKeys().ActionFor(key)
 		return !slices.Contains([]string{keybind.Help, keybind.Quit, keybind.Messages, keybind.Settings}, action), nil
 	}
 	return true, nil
@@ -406,12 +401,15 @@ func panelStyle(name string) lipgloss.Style {
 	return lipgloss.NewStyle().Foreground(statusColor(name))
 }
 
-// withPanelKeys puts the keys that open a panel first in the list's footer.
+// withPanelKeys puts the keys plugins added first in the list's footer.
 func (m *Model) withPanelKeys(section legendSection) legendSection {
 	var pairs [][2]string
 	var actions []bool
 	for _, p := range m.panel.offered {
 		pairs, actions = append(pairs, m.panelKeyHint(p.Key, p.Title)), append(actions, true)
+	}
+	for _, hint := range m.addedKeyHints() {
+		pairs, actions = append(pairs, hint), append(actions, true)
 	}
 	section.Pairs, section.ActionPairs = append(pairs, section.Pairs...), append(actions, section.ActionPairs...)
 	return section

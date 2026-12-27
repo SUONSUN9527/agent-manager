@@ -208,7 +208,7 @@ func pluginNotices(src Sources) []Notice {
 		notices = append(notices, Notice{
 			ID:       "plugin-" + problem.Plugin + "-" + hex.EncodeToString(sum[:6]),
 			Kind:     KindHeadsUp,
-			Title:    "Plugin " + problem.Plugin + " is not running",
+			Title:    problem.Title,
 			Subtitle: problem.Reason,
 			Body:     []string{problem.Reason},
 		})

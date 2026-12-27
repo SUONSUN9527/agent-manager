@@ -74,6 +74,9 @@ func (m *Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.gens.foreground++
 		return m.handleDiffKey(msg)
 	}
+	if m.addedKey(msg) {
+		return m, nil
+	}
 	if cmd, ok := m.panelToggle(msg); ok {
 		return m, cmd
 	}
@@ -81,5 +84,5 @@ func (m *Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 }
 
 func (m *Model) railKeyContext() uirail.KeyContext {
-	return uirail.KeyContext{ListKeys: m.services.listKeys, ArrowStep: m.prefs.arrowStep, StepInAttaches: m.prefs.arrowAttach, EnterFocuses: m.enterFocuses(), Saving: m.railMutationPending()}
+	return uirail.KeyContext{ListKeys: m.listKeys(), ArrowStep: m.prefs.arrowStep, StepInAttaches: m.prefs.arrowAttach, EnterFocuses: m.enterFocuses(), Saving: m.railMutationPending()}
 }

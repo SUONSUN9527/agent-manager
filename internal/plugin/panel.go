@@ -5,7 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io/fs"
+	"maps"
 	"os/exec"
 	"reflect"
 	"slices"
@@ -21,6 +21,8 @@ import (
 const (
 	// maxPrograms is how many programs of one panel run at a time.
 	maxPrograms = 8
+	// maxWaiting is how many of them can wait for their turn.
+	maxWaiting = 1000
 	// maxOutput is how much of a program's output is kept.
 	maxOutput      = 16 << 20
 	programTimeout = 10 * time.Second
@@ -44,45 +46,6 @@ var PanelMoves = []string{"up", "down", "k", "j", "pgup", "pgdn", "home", "end",
 // A session's status is one too, in the color the list gives it.
 var PanelStyles = []string{"", "bright", "muted", "subtle", "accent", "ok", "warn", "error",
 	status.Starting, status.Working, status.Waiting, status.Finished, status.Idle, status.Errored, status.Dead, status.Flagged}
-
-// Panels loads the panels of the plugins in dir. One that does not load is
-// recorded as a problem and left out.
-func Panels(dir fs.FS) ([]Panel, error) {
-	found, err := Find(dir)
-	if err != nil {
-		return nil, err
-	}
-	var panels []Panel
-	for _, p := range found {
-		panel, isPanel, err := p.panel()
-		switch {
-		case err != nil:
-			p.Refused(err)
-		case isPanel:
-			panels = append(panels, panel)
-		}
-	}
-	return panels, nil
-}
-
-func (p Plugin) panel() (panel Panel, isPanel bool, err error) {
-	if err := p.checkName(); err != nil {
-		return panel, false, err
-	}
-	panel = Panel{Plugin: p, Title: p.Name}
-	ctx, cancel := brief()
-	defer cancel()
-	err = call(ctx, p.Name, p.text, func(r *run) error {
-		if isPanel = r.panel != nil; !isPanel {
-			return nil
-		}
-		return r.describe(&panel)
-	})
-	if err != nil {
-		err = fmt.Errorf("plugin %q did not load: %w", p.Name, err)
-	}
-	return panel, isPanel, err
-}
 
 // describe reads what am.panel was given.
 func (r *run) describe(panel *Panel) error {
@@ -179,7 +142,9 @@ type Span struct {
 // Drawn is what a panel last drew and what it asked for since.
 type Drawn struct {
 	Lines []Line
-	// Requests are Focus, Spawn and Confirm values, in order.
+	// Cells is what to show on the list's rows, by session.
+	Cells map[string]Span
+	// Requests are Focus, Select, Spawn and Confirm values, in order.
 	Requests []any
 	// Err is a failure since the last time.
 	Err error
@@ -216,10 +181,12 @@ type event struct {
 	do   func(*run) error
 }
 
-// Live is an open panel. A worker of its own runs the plugin, so what calls
-// these methods never waits for it.
+// Live is an open panel, or a plugin's part of the session list while the
+// manager runs. A worker of its own runs the plugin, so what calls these
+// methods never waits for it.
 type Live struct {
 	Panel
+	list  bool
 	ctx   context.Context
 	close context.CancelFunc
 	wake  chan struct{}
@@ -238,8 +205,10 @@ type Live struct {
 }
 
 // Open starts the panel.
-func (p Panel) Open(world World) *Live {
-	l := &Live{Panel: p, world: world, wake: make(chan struct{}, 1), ready: make(chan struct{}, 1)}
+func (p Panel) Open(world World) *Live { return open(p, false, world) }
+
+func open(p Panel, list bool, world World) *Live {
+	l := &Live{Panel: p, list: list, world: world, wake: make(chan struct{}, 1), ready: make(chan struct{}, 1)}
 	l.ctx, l.close = context.WithCancel(context.Background())
 	l.push(event{name: "open"})
 	go l.work()
@@ -257,7 +226,12 @@ func (l *Live) See(world World) {
 	l.unseen = true
 	l.mu.Unlock()
 	if !waiting {
-		l.push(event{name: "update", do: func(r *run) error { return r.optional("update") }})
+		l.push(event{name: "update", do: func(r *run) error {
+			if l.list {
+				return nil
+			}
+			return r.optional("update")
+		}})
 	}
 }
 
@@ -265,6 +239,9 @@ func (l *Live) See(world World) {
 func (l *Live) Press(key, line string) {
 	index := slices.IndexFunc(l.Keys, func(own [2]string) bool { return own[0] == key })
 	l.push(event{name: "key " + key, do: func(r *run) error {
+		if l.list {
+			return r.callLua(r.keys[index].run)
+		}
 		entry := r.panel.Get(str("keys")).AsTable().Get(rt.IntValue(int64(index + 1))).AsTable()
 		argument := rt.NilValue
 		if line != "" {
@@ -344,30 +321,37 @@ func (l *Live) next() bool {
 		signal(l.ready)
 		return true
 	}
-	var lines []Line
+	var drawn Drawn
 	err := l.start()
 	if err == nil && e.do != nil {
 		err = l.handle(e.name, e.do)
 	}
-	if err == nil {
+	switch {
+	case err != nil:
+	case l.list:
+		err = l.handle("am.column", func(r *run) (err error) {
+			drawn.Cells, err = r.cells()
+			return err
+		})
+	default:
 		err = l.handle("view", func(r *run) error {
 			result, err := rt.Call1(r.lua.MainThread(), r.panel.Get(str("view")))
 			if err != nil {
 				return err
 			}
-			lines, err = r.lines(result)
+			drawn.Lines, err = r.lines(result)
 			return err
 		})
 	}
 	if err == nil {
-		l.publish(lines, nil)
+		l.publish(drawn, nil)
 		return true
 	}
 	l.drop()
 	l.mu.Lock()
 	l.queue, l.unseen = []event{{name: "open"}}, false
 	l.mu.Unlock()
-	l.publish(nil, err)
+	l.publish(Drawn{}, err)
 	return true
 }
 
@@ -379,13 +363,19 @@ func (l *Live) start() error {
 	l.state = newRun()
 	l.state.live = l
 	life, end := context.WithCancel(l.ctx)
-	l.state.life, l.state.cleanup = life, []func(){end}
-	return l.handle("open", func(r *run) error {
-		if err := r.load(l.Name, l.text); err != nil {
+	l.state.life, l.state.cleanup, l.state.slots = life, []func(){end}, make(chan struct{}, maxPrograms)
+	err := l.handle("open", func(r *run) error {
+		if err := r.load(l.chunk(), l.text); err != nil || l.list {
 			return err
 		}
 		return r.optional("open")
 	})
+	if err == nil && l.list {
+		for _, t := range l.state.timers {
+			go l.tick(life.Done(), l.state, t)
+		}
+	}
+	return err
 }
 
 func (l *Live) drop() {
@@ -408,17 +398,22 @@ func (l *Live) handle(name string, do func(*run) error) error {
 	return l.judge(name, err)
 }
 
-func (l *Live) publish(lines []Line, err error) {
+// publish hands on what the plugin drew. The list is repainted only when a cell
+// changed, since a column's programs come back one by one.
+func (l *Live) publish(drawn Drawn, err error) {
 	l.mu.Lock()
+	same := l.list && err == nil && len(l.asked) == 0 && maps.Equal(l.drawn.Cells, drawn.Cells)
 	l.drawn.Requests = append(l.drawn.Requests, l.asked...)
 	if err == nil {
-		l.drawn.Lines = lines
+		l.drawn.Lines, l.drawn.Cells = drawn.Lines, drawn.Cells
 	} else {
 		l.drawn.Err = err
 	}
 	l.mu.Unlock()
 	l.asked = nil
-	signal(l.ready)
+	if !same {
+		signal(l.ready)
+	}
 }
 
 func (r *run) optional(name string) error {
@@ -502,7 +497,7 @@ func (r *run) span(at string, value rt.Value) (Span, error) {
 func (r *run) inPanel(name string, do func([]rt.Value) ([]rt.Value, error)) rt.Value {
 	return r.host(name, func(args []rt.Value) ([]rt.Value, error) {
 		if r.live == nil {
-			return nil, &luaError{name + " works in the functions of an open panel only"}
+			return nil, &luaError{name + " works in a function that agent-manager calls, not while the file loads"}
 		}
 		return do(args)
 	})
@@ -590,18 +585,31 @@ func (r *run) runProgram(args []rt.Value) ([]rt.Value, error) {
 	if len(command) == 0 || options.Timeout <= 0 || options.Timeout > 3600 {
 		return nil, &luaError{"am.run: want a command, and a timeout from 1 to 3600 seconds"}
 	}
-	if r.programs >= maxPrograms {
-		return nil, &luaError{fmt.Sprintf("am.run: %d programs are running already", maxPrograms)}
+	if r.programs >= maxWaiting {
+		return nil, &luaError{fmt.Sprintf("am.run: %d programs are waiting already", maxWaiting)}
 	}
 	r.programs++
-	life, live, then := r.life, r.live, args[2]
+	round := r.round
+	if round != nil {
+		round.programs++
+	}
+	life, live, then, slots := r.life, r.live, args[2], r.slots
 	go func() {
+		select {
+		case slots <- struct{}{}:
+			defer func() { <-slots }()
+		case <-life.Done():
+			return
+		}
 		ctx, stop := context.WithTimeout(life, time.Duration(options.Timeout)*time.Second)
 		defer stop()
 		result := execute(ctx, command, options.Directory, options.Timeout)
 		live.push(event{name: "am.run " + command[0], from: r, do: func(r *run) error {
 			r.programs--
-			return r.callLua(then, r.toLua(result))
+			if round != nil {
+				round.programs--
+			}
+			return r.during(round, then, r.toLua(result))
 		}})
 	}()
 	return nil, nil

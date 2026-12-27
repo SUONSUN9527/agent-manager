@@ -388,7 +388,7 @@ func (m *Model) transientFooter(section legendSection) legend {
 func (m *Model) listGlyph(actions ...string) string {
 	joined := ""
 	for _, action := range actions {
-		glyph := m.services.listKeys.Binding(action).Text("/", m.prefs.glyphMode.Effective() != presentation.GlyphModeBasic)
+		glyph := m.listKeys().Binding(action).Text("/", m.prefs.glyphMode.Effective() != presentation.GlyphModeBasic)
 		if glyph == "" {
 			continue
 		}

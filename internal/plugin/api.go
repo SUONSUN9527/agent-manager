@@ -90,6 +90,10 @@ func (r *run) api() rt.Value {
 			r.panel = args[0].AsTable()
 			return nil, nil
 		}),
+		"column", r.atLoad("am.column", r.setColumn),
+		"key", r.atLoad("am.key", r.addKey),
+		"every", r.atLoad("am.every", r.addTimer),
+		"select", r.inPanel("am.select", r.selectSession),
 		"sessions", r.inPanel("am.sessions", r.sessions),
 		"selected", r.inPanel("am.selected", r.selected),
 		"run", r.inPanel("am.run", r.runProgram),

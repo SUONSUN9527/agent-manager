@@ -95,6 +95,7 @@ func (m *Model) railSnapshot() uirail.Snapshot {
 			Elsewhere:      m.elsewhereNote(session) != "",
 			AfterTurn:      session.AfterTurn,
 			AfterTurnGlyph: m.afterTurnGlyph(session.AfterTurn),
+			Cell:           m.addedCell(session.ID),
 			Pending:        uilifecycle.PendingWord(m.ledger.lifecycle.Pending[session.ID]),
 		})
 	}
@@ -252,7 +253,7 @@ func (m *Model) prepareRailFrame(width, height int) {
 		TerminalHeight:  m.layout.height,
 		BodyOriginY:     m.listChromeRows(),
 		Theme:           m.railTheme(),
-		ListKeys:        m.services.listKeys,
+		ListKeys:        m.listKeys(),
 		ComfortableRows: m.prefs.comfortableRows,
 		MouseDisabled:   m.prefs.mouseDisabled,
 		Focused:         m.focused(),
@@ -290,7 +291,7 @@ func (m *Model) railLines(width, height int) []contentLine {
 func (m *Model) railLegendContext() uirail.LegendContext {
 	return uirail.LegendContext{
 		GlyphMode:      m.prefs.glyphMode,
-		ListKeys:       m.services.listKeys,
+		ListKeys:       m.listKeys(),
 		EnterFocuses:   m.enterFocuses(),
 		MouseDisabled:  m.prefs.mouseDisabled,
 		ArrowStep:      m.prefs.arrowStep,

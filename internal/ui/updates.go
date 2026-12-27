@@ -29,7 +29,7 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		mm.flushPendingNotice()
 		// Before the paint: the choice still points into the old list.
 		catalog := mm.followChoiceEnv()
-		mm.syncPanel()
+		mm.syncPlugins()
 		if !mm.layout.keepFrame {
 			mm.prepareFrame()
 		}

@@ -105,7 +105,7 @@ func TestAMistakeInAPluginIsNamedWhenItLoads(t *testing.T) {
 		"nested-key":       {`am.cli({ rules = { { state = "waiting", patern = "x" } } })`, `rules[1]: unknown key "patern"`},
 		"function":         {`am.cli({ modles = function() end })`, `no function named "modles"`},
 		"type":             {`am.cli({ command = 5 })`, "command: want a string, got a number"},
-		"nothing":          {``, "calls neither am.cli nor am.panel"},
+		"nothing":          {``, "it adds nothing"},
 		"loop":             {`while true do end`, "kept running without finishing"},
 		"../escape; touch": {`am.cli({})`, "a name takes"},
 		"terminal":         {`am.cli({})`, "a name takes"},

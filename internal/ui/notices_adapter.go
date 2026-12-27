@@ -2,6 +2,7 @@ package ui
 
 import (
 	"path/filepath"
+	"slices"
 
 	"github.com/YoanWai/agent-manager/internal/keybind"
 	"github.com/YoanWai/agent-manager/internal/lifecyclehook"
@@ -44,8 +45,8 @@ func (m *Model) noticeSources() uinotices.Sources {
 	return sources
 }
 
-func pluginProblems() []uinotices.PluginProblem {
-	var out []uinotices.PluginProblem
+func (m *Model) pluginProblems() []uinotices.PluginProblem {
+	out := slices.Clone(m.added.lost)
 	for _, problem := range plugin.Problems() {
 		out = append(out, uinotices.PluginProblem(problem))
 	}

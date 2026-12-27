@@ -14,6 +14,7 @@ type screen struct {
 	base     baseScreen
 	surfaces []uisurface.Surface
 	panel    panelState
+	added    addedState
 }
 
 // baseScreen is the screen under the stack: the list, or Review in its

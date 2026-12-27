@@ -11,8 +11,9 @@ type HookFailure struct {
 	Reason  string
 }
 
-// PluginProblem is a plugin that is not running, and why.
+// PluginProblem is a plugin that is not running, or a key one did not get.
 type PluginProblem struct {
+	Title  string
 	Plugin string
 	Reason string
 }

@@ -7,6 +7,7 @@ package keybind
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -484,6 +485,15 @@ func (t Table) With(name string, binding Binding) Table {
 	}
 	bound[name] = binding
 	return Table{scope: t.scope, actions: t.actions, bound: bound}
+}
+
+// Without is the table with a key on no action.
+func (t Table) Without(key string) Table {
+	action, bound := t.ActionFor(key)
+	if !bound {
+		return t
+	}
+	return t.With(action, Binding{keys: slices.DeleteFunc(slices.Clone(t.bound[action].keys), func(k Key) bool { return k.tea == key })})
 }
 
 func (t Table) Defaults() Table {

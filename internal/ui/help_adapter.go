@@ -16,7 +16,7 @@ import (
 type helpHost struct{ *Model }
 
 func (h helpHost) KeyTables() uihelp.Tables {
-	return uihelp.Tables{Session: h.services.keys, List: h.services.listKeys, ArrowStep: h.prefs.arrowStep, ArrowAttach: h.prefs.arrowAttach,
+	return uihelp.Tables{Session: h.services.keys, List: h.listKeys(), ArrowStep: h.prefs.arrowStep, ArrowAttach: h.prefs.arrowAttach,
 		AttachedBack: h.prefs.arrowAttach && h.attachBindsPromptHead()}
 }
 
@@ -51,7 +51,7 @@ func (h helpHost) Panels() []uihelp.Panel {
 		keys := append([][2]string{{p.Key, "open or close it"}}, p.Keys...)
 		panels = append(panels, uihelp.Panel{Title: "plugin panel: " + p.Title, Keys: append(keys, [2]string{"esc", "back to the list, the panel stays"})})
 	}
-	return panels
+	return append(panels, h.addedKeyHelp()...)
 }
 
 func (h helpHost) CursorMarker() string { return uiframe.CursorMarker }

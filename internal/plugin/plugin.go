@@ -51,7 +51,7 @@ func Find(dir fs.FS) ([]Plugin, error) {
 		p := New(path.Dir(file), "")
 		text, err := fs.ReadFile(dir, file)
 		if err != nil {
-			p.Refused(fmt.Errorf("plugin %q did not load: %w", p.Name, err))
+			p.Refused(fmt.Errorf("%s did not load: %w", p, err))
 			continue
 		}
 		p.text = string(text)
@@ -77,7 +77,7 @@ var steps = map[string]func(Plugin, *config.Adapter){
 	"models":        func(p Plugin, a *config.Adapter) { a.Models = p.models },
 }
 
-// ErrNoCLI is what CLI returns for a plugin that only adds a panel.
+// ErrNoCLI is what CLI returns for a plugin that adds something else.
 var ErrNoCLI = errors.New("the plugin registers no CLI")
 
 // CLI runs the plugin and returns the CLI it registers.
@@ -86,13 +86,13 @@ func (p Plugin) CLI() (config.CLI, error) {
 	if err := p.checkName(); err != nil {
 		return cli, err
 	}
-	panelOnly := false
-	err := call(context.Background(), p.Name, p.text, func(r *run) error {
+	noCLI := false
+	err := p.call(context.Background(), func(r *run) error {
 		switch {
-		case r.cli == nil && r.panel == nil:
-			return &luaError{"it calls neither am.cli nor am.panel"}
+		case r.cli == nil && r.panel == nil && !r.addsToList():
+			return &luaError{"it adds nothing: it calls none of am.cli, am.panel, am.column, am.key and am.every"}
 		case r.cli == nil:
-			panelOnly = true
+			noCLI = true
 			return nil
 		}
 		settings := rt.NewTable()
@@ -119,9 +119,9 @@ func (p Plugin) CLI() (config.CLI, error) {
 		return r.decode(p.Name, rt.TableValue(settings), reflect.ValueOf(&cli).Elem(), "toml")
 	})
 	if err != nil {
-		return config.CLI{}, fmt.Errorf("plugin %q did not load: %w", p.Name, err)
+		return config.CLI{}, fmt.Errorf("%s did not load: %w", p, err)
 	}
-	if panelOnly {
+	if noCLI {
 		return config.CLI{}, ErrNoCLI
 	}
 	return cli, nil
@@ -133,7 +133,7 @@ func (p Plugin) step(ctx context.Context, name string, arguments func(*run) []rt
 	if err := p.off(); err != nil {
 		return err
 	}
-	err := call(ctx, p.Name, p.text, func(r *run) error {
+	err := p.call(ctx, func(r *run) error {
 		result, err := rt.Call1(r.lua.MainThread(), r.cli.Get(str(name)), arguments(r)...)
 		if err != nil {
 			return err
@@ -225,6 +225,7 @@ func (p Plugin) models(ctx context.Context, command, dir string, vars map[string
 
 // Problem is a plugin that is not running, and why.
 type Problem struct {
+	Title  string
 	Plugin string
 	Reason string
 }
@@ -255,11 +256,19 @@ func Problems() []Problem {
 	return list
 }
 
+func (p Plugin) problem(reason string) Problem {
+	title := "Plugin " + p.Name
+	if p.Own() {
+		title = "Your " + ConfigFile
+	}
+	return Problem{Title: title + " is not running", Plugin: p.Name, Reason: reason}
+}
+
 // Refused records a plugin the manager goes on without.
 func (p Plugin) Refused(err error) {
 	health.Lock()
 	defer health.Unlock()
-	health.problems[p] = Problem{Plugin: p.Name, Reason: err.Error()}
+	health.problems[p] = p.problem(err.Error())
 }
 
 func (p Plugin) off() error {
@@ -284,10 +293,10 @@ func (p Plugin) judge(step string, err error) error {
 		}
 		return err
 	}
-	err = fmt.Errorf("plugin %q failed in %s: %w", p.Name, step, err)
+	err = fmt.Errorf("%s failed in %s: %w", p, step, err)
 	health.failures[at]++
 	if health.failures[at] >= maxFailures {
-		health.problems[p] = Problem{Plugin: p.Name, Reason: fmt.Sprintf("plugin %q is switched off until agent-manager restarts, it failed %d times in a row: %s: %s", p.Name, maxFailures, step, own.reason)}
+		health.problems[p] = p.problem(fmt.Sprintf("%s is switched off until agent-manager restarts, it failed %d times in a row: %s: %s", p, maxFailures, step, own.reason))
 	}
 	return err
 }

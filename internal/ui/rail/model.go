@@ -41,6 +41,8 @@ type Session struct {
 	// ends; AfterTurnGlyph is root's mark for it.
 	AfterTurn      string
 	AfterTurnGlyph string
+	// Cell is what plugins show on the row, already painted.
+	Cell string
 	// Pending is the action this manager has queued on the row, worded as
 	// it is happening ("archiving"), until the action completes.
 	Pending string

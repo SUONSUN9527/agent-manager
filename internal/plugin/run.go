@@ -41,12 +41,22 @@ type run struct {
 	// cli and panel are the tables the plugin handed am.cli and am.panel.
 	cli   *rt.Table
 	panel *rt.Table
-	// live is the open panel this state draws, nil for any other use.
+	// column, keys and timers are what am.column, am.key and am.every were
+	// given. loaded ends the time in which they can be.
+	column rt.Value
+	keys   []listKey
+	timers []*timer
+	loaded bool
+	// live is what this state draws for, nil for any other use.
 	live *Live
 	// life ends with the state, and with it every program am.run started.
 	life context.Context
-	// programs counts what am.run started and has not called back for.
+	// programs counts what am.run was given and has not called back for, slots
+	// is room for those that run at the same time, and round is the timer the
+	// current call belongs to.
 	programs int
+	slots    chan struct{}
+	round    *timer
 	// hostErr is the last failure of a host function, kept so the caller gets
 	// the error itself rather than the text Lua carries.
 	hostErr error
@@ -57,11 +67,11 @@ type run struct {
 
 // call loads the plugin's source and hands the state to use, all within one
 // set of limits.
-func call(ctx context.Context, name, source string, use func(*run) error) error {
+func (p Plugin) call(ctx context.Context, use func(*run) error) error {
 	r := newRun()
 	defer r.close()
 	return r.within(ctx, func() error {
-		if err := r.load(name, source); err != nil {
+		if err := r.load(p.chunk(), p.text); err != nil {
 			return err
 		}
 		return use(r)
@@ -89,11 +99,12 @@ func (r *run) close() {
 }
 
 func (r *run) load(name, source string) error {
-	chunk, err := r.lua.CompileAndLoadLuaChunk(name+"/"+fileName, []byte(source), rt.TableValue(r.lua.GlobalEnv()))
+	chunk, err := r.lua.CompileAndLoadLuaChunk(name, []byte(source), rt.TableValue(r.lua.GlobalEnv()))
 	if err != nil {
 		return err
 	}
 	_, err = rt.Call1(r.lua.MainThread(), rt.FunctionValue(chunk))
+	r.loaded = true
 	return err
 }
 

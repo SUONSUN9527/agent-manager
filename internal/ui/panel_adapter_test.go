@@ -17,13 +17,13 @@ import (
 // has drawn.
 func openTestPanel(tb testing.TB, m *Model, source string) {
 	tb.Helper()
-	panels, err := plugin.Panels(fstest.MapFS{"demo/plugin.lua": {Data: []byte(source)}})
+	offers, err := plugin.Load(fstest.MapFS{"plugins/demo/plugin.lua": {Data: []byte(source)}})
 	testenv.Must(tb, err)
-	if len(panels) != 1 {
+	if len(offers) != 1 {
 		tb.Fatalf("the panel did not load: %v", plugin.Problems())
 	}
-	m.panel.offered = panels
-	m.panelToggle(key(panels[0].Key))
+	m.takeOffers(offers)
+	m.panelToggle(key(m.panel.offered[0].Key))
 	tb.Cleanup(m.closePanel)
 	drawPanel(tb, m)
 }
@@ -119,20 +119,6 @@ func TestAPanelTakesKeysAndMouseInThePreviewsPlace(t *testing.T) {
 	m.Update(key("b"))
 	if m.panel.live != nil || strings.Contains(screen(), "T100") {
 		t.Fatal("the panel's key should close it")
-	}
-}
-
-func TestAPanelCannotTakeAKeyInUse(t *testing.T) {
-	m := buildModel(t)
-	if owner, taken := m.panelKeyOwner("b"); taken {
-		t.Fatalf("b should be free, it belongs to %s", owner)
-	}
-	if _, taken := m.panelKeyOwner("n"); !taken {
-		t.Fatal("n belongs to the list")
-	}
-	m.panel.offered = []plugin.Panel{{Plugin: plugin.Plugin{Name: "first"}, Key: "b"}}
-	if owner, _ := m.panelKeyOwner("b"); owner != "plugin first" {
-		t.Fatalf("b belongs to %q, want the plugin that has it", owner)
 	}
 }
 

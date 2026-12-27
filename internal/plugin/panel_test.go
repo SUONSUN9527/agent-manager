@@ -15,12 +15,12 @@ import (
 func openPanel(t *testing.T, source string) *Live {
 	t.Helper()
 	name := strings.ToLower(strings.ReplaceAll(t.Name()[4:], "/", "-"))
-	panels, err := Panels(fstest.MapFS{name + "/plugin.lua": {Data: []byte(source)}})
+	offers, err := Load(fstest.MapFS{"plugins/" + name + "/plugin.lua": {Data: []byte(source)}})
 	testenv.Must(t, err)
-	if len(panels) != 1 {
+	if len(offers) != 1 {
 		t.Fatalf("the panel did not load: %v", Problems())
 	}
-	live := panels[0].Open(World{Selected: "s1", Sessions: []Session{{ID: "s1", Name: "one", Status: "idle", Directory: t.TempDir()}}})
+	live := offers[0].Panel.Open(World{Selected: "s1", Sessions: []Session{{ID: "s1", Name: "one", Status: "idle", Directory: t.TempDir()}}})
 	t.Cleanup(live.Close)
 	return live
 }
@@ -159,7 +159,7 @@ func TestAMistakeInAPanelIsNamedWhenItLoads(t *testing.T) {
 		"Bad Name":  {`am.panel({ key = "b", view = function() end })`, "a name takes lowercase"},
 		"taken-key": {`am.panel({ key = "b", keys = { { "j", "x", function() end } }, view = function() end })`, `"j" is already in use`},
 	} {
-		_, err := Panels(fstest.MapFS{name + "/plugin.lua": {Data: []byte(tc.text)}})
+		_, err := Load(fstest.MapFS{"plugins/" + name + "/plugin.lua": {Data: []byte(tc.text)}})
 		testenv.Must(t, err)
 		reason := ""
 		for _, problem := range Problems() {
@@ -173,22 +173,59 @@ func TestAMistakeInAPanelIsNamedWhenItLoads(t *testing.T) {
 	}
 }
 
-func TestTheExamplePanelShowsARepo(t *testing.T) {
-	panels, err := Panels(os.DirFS("../../examples/plugins"))
-	testenv.Must(t, err)
-	if len(panels) != 1 {
-		t.Fatalf("the example did not load: %v", Problems())
-	}
+func gitRepo(t *testing.T) string {
+	t.Helper()
 	repo := t.TempDir()
+	testenv.Must(t, os.WriteFile(filepath.Join(repo, "notes.txt"), []byte("x"), 0o644))
 	for _, words := range [][]string{{"init", "-q"}, {"add", "."}, {"-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "-m", "first\tone"}} {
-		testenv.Must(t, os.WriteFile(filepath.Join(repo, "notes.txt"), []byte("x"), 0o644))
 		cmd := exec.Command("git", words...)
 		cmd.Dir = repo
 		testenv.Must(t, cmd.Run())
 	}
-	live := panels[0].Open(World{Selected: "s1", Sessions: []Session{{ID: "s1", Directory: repo}}})
-	t.Cleanup(live.Close)
-	drawn := until(t, live, shows("first\tone"))
-	live.Press("enter", drawn.Lines[0].ID)
-	until(t, live, shows("A  notes.txt"))
+	return repo
+}
+
+func TestTheExamplesShowARepo(t *testing.T) {
+	offers, err := Load(os.DirFS("../../examples"))
+	testenv.Must(t, err)
+	if len(offers) != 2 || offers[0].List == nil || offers[1].Panel == nil {
+		t.Fatalf("offers = %+v, want init.lua and then the panel; %v", offers, Problems())
+	}
+	clean, dirty := gitRepo(t), gitRepo(t)
+	testenv.Must(t, os.WriteFile(filepath.Join(dirty, "more.txt"), []byte("x"), 0o644))
+	world := World{Selected: "clean", Sessions: []Session{{ID: "dirty", Directory: dirty}, {ID: "clean", Directory: clean}}}
+
+	panel := offers[1].Panel.Open(world)
+	t.Cleanup(panel.Close)
+	drawn := until(t, panel, shows("first\tone"))
+	panel.Press("enter", drawn.Lines[0].ID)
+	until(t, panel, shows("A  notes.txt"))
+
+	list := offers[0].List.Start(world)
+	t.Cleanup(list.Close)
+	cells := until(t, list, func(d Drawn) bool { return len(d.Cells) > 0 }).Cells
+	if len(cells) != 1 || cells["dirty"] != (Span{Text: "±1", Style: "warn"}) {
+		t.Fatalf("cells = %+v, want the one changed file", cells)
+	}
+	list.Press("z", "")
+	if asked := until(t, list, func(d Drawn) bool { return len(d.Requests) > 0 }).Requests[0]; asked != (Select{"dirty"}) {
+		t.Fatalf("asked for %+v", asked)
+	}
+}
+
+// Sixty sessions are more than run at a time, and a round must wait for the
+// one before it rather than pile up.
+func TestMoreProgramsThanRunAtATimeTakeTurns(t *testing.T) {
+	offers, err := Load(fstest.MapFS{ConfigFile: {Data: []byte(`
+local done = 0
+am.every(5, function()
+  for _ = 1, 60 do am.run({ "true" }, {}, function(result) if not result.error then done = done + 1 end end) end
+end)
+am.column(function() if done >= 60 then return tostring(done) end end)`)}})
+	testenv.Must(t, err)
+	list := offers[0].List.Start(World{Sessions: []Session{{ID: "s1"}}})
+	t.Cleanup(list.Close)
+	if got := until(t, list, func(d Drawn) bool { return len(d.Cells) > 0 }).Cells["s1"].Text; got != "60" {
+		t.Fatalf("done = %s", got)
+	}
 }
