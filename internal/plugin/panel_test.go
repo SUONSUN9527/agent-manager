@@ -1,6 +1,9 @@
 package plugin
 
 import (
+	"os"
+	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -168,4 +171,24 @@ func TestAMistakeInAPanelIsNamedWhenItLoads(t *testing.T) {
 			t.Errorf("%s: reason = %q, want %q", name, reason, tc.want)
 		}
 	}
+}
+
+func TestTheExamplePanelShowsARepo(t *testing.T) {
+	panels, err := Panels(os.DirFS("../../examples/plugins"))
+	testenv.Must(t, err)
+	if len(panels) != 1 {
+		t.Fatalf("the example did not load: %v", Problems())
+	}
+	repo := t.TempDir()
+	for _, words := range [][]string{{"init", "-q"}, {"add", "."}, {"-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "-m", "first\tone"}} {
+		testenv.Must(t, os.WriteFile(filepath.Join(repo, "notes.txt"), []byte("x"), 0o644))
+		cmd := exec.Command("git", words...)
+		cmd.Dir = repo
+		testenv.Must(t, cmd.Run())
+	}
+	live := panels[0].Open(World{Selected: "s1", Sessions: []Session{{ID: "s1", Directory: repo}}})
+	t.Cleanup(live.Close)
+	drawn := until(t, live, shows("first\tone"))
+	live.Press("enter", drawn.Lines[0].ID)
+	until(t, live, shows("A  notes.txt"))
 }
