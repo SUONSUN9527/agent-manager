@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Finds the prebuilt test environments a workflow run can reuse, and names the ones it has to build.
+"""Finds the prebuilt test machines a workflow run can reuse, and names the layers it has to build.
 
-An environment is a machine and its layers, each stored as a workflow artifact named after what defines it. Only
-artifacts of this repository's main branch are reused. A pull request that changes a definition builds its own
-copy, which no other run reads. Python 3.11+ standard library and the gh program only.
+Each layer of a machine is a workflow artifact named after a hash of what defines that layer, so a change rebuilds the
+layers it touches. A run reuses what main built. A run of a branch of this repository also reuses what earlier runs of
+that branch built. A fork reuses main's alone. Python 3.11+ standard library and the gh program only.
 """
 import argparse
 import hashlib
@@ -19,57 +19,57 @@ from pathlib import Path
 from layer import restore
 
 ROOT = Path(__file__).resolve().parents[2]
+# The runner, the WSL distribution, and for each layer the files that define it.
 MACHINES = {
-    'linux-x64': ('ubuntu-latest', ('go', 'mux', 'checks', 'clis')),
-    'linux-arm64': ('ubuntu-26.04-arm', ('go', 'clis')),
-    'macos-arm64': ('macos-latest', ('go', 'mux', 'clis')),
-    'macos-x64': ('macos-26-intel', ('go', 'mux', 'clis')),
-    'windows-x64': ('windows-latest', ('go', 'mux', 'clis')),
-    'windows-arm64': ('windows-11-arm', ('go', 'mux', 'clis')),
-    'wsl2': ('windows-latest', ('base', 'clis')),
-    'wsl1': ('windows-latest', ('ssh',)),
+    'linux-x64': ('ubuntu-latest', '', {'go': ['build_go.sh'], 'mux': ['install_tmux.sh'],
+                                        'checks': ['install_checks.sh'], 'clis': ['build_clis.ps1']}),
+    'linux-arm64': ('ubuntu-26.04-arm', '', {'go': ['build_go.sh'], 'clis': ['build_clis.ps1']}),
+    'macos-arm64': ('macos-latest', '', {'go': ['build_go.sh'], 'mux': ['install_brew.sh'], 'clis': ['build_clis.ps1']}),
+    'macos-x64': ('macos-26-intel', '', {'go': ['build_go.sh'], 'mux': ['install_brew.sh'], 'clis': ['build_clis.ps1']}),
+    'windows-x64': ('windows-latest', '', {'go': ['build_go.sh'], 'mux': ['install_psmux.ps1'], 'clis': ['build_clis.ps1']}),
+    'windows-arm64': ('windows-11-arm', '', {'go': ['build_go.sh'], 'mux': ['install_psmux.ps1'], 'clis': ['build_clis.ps1']}),
+    'wsl2': ('windows-latest', 'Ubuntu-24.04', {'base': ['build_wsl.ps1', 'wsl_base.sh'],
+                                                'clis': ['build_wsl.ps1', 'wsl_base.sh']}),
+    'wsl1': ('windows-latest', 'Ubuntu-22.04', {'ssh': ['build_wsl.ps1', 'wsl_ssh.sh']}),
 }
-DEFINED_BY = ('.github/workflows/environments.yml', 'tools/ci-env/*.py', 'tools/ci-env/*.sh', 'tools/ci-env/*.ps1',
-              'tools/e2e/install_clis.py')
+# What building a layer needs from the same machine.
+NEEDS = {'checks': ('go',), 'clis': ('go', 'mux', 'base')}
 
 
-def key(root=ROOT):
-    """Changes when an install definition does. Session code and tests do not count."""
-    digest = hashlib.sha256()
-    for pattern in DEFINED_BY:
-        for path in sorted(root.glob(pattern)):
-            if not path.name.startswith('test_'):
-                digest.update(path.relative_to(root).as_posix().encode() + b'\0' + path.read_bytes().replace(b'\r', b''))
-    for path in sorted(root.glob('clis/*/cli.toml')):
-        definition = tomllib.loads(path.read_text(encoding='utf-8'))
-        digest.update(json.dumps([path.parent.name, definition['command'], definition.get('not_on_windows'),
-                                  definition['install']], sort_keys=True).encode())
-    digest.update(next(line for line in (root / 'go.mod').read_text().splitlines() if line.startswith('go ')).encode())
+def key(machine, layer, root=ROOT):
+    runner, distribution, layers = MACHINES[machine]
+    digest = hashlib.sha256(json.dumps([machine, layer, runner, distribution]).encode())
+    files = [*layers[layer], *([] if distribution else ['layer.py'])]
+    paths = [root / 'tools/ci-env' / name for name in files]
+    if layer == 'clis':
+        paths.append(root / 'tools/e2e/install_clis.py')
+        for path in sorted(root.glob('clis/*/cli.toml')):
+            definition = tomllib.loads(path.read_text(encoding='utf-8'))
+            digest.update(json.dumps([path.parent.name, definition['command'], definition.get('not_on_windows'),
+                                      definition['install']], sort_keys=True).encode())
+    for path in paths:
+        digest.update(path.read_bytes().replace(b'\r', b''))
+    if layer in ('go', 'checks') or machine == 'wsl2':
+        lines = (root / 'go.mod').read_text(encoding='utf-8').splitlines()
+        digest.update(next(line for line in lines if line.startswith('go ')).encode())
     return digest.hexdigest()[:16]
 
 
-def artifact(machine, layer, current):
-    return f'env-{machine}-{layer}-{current}'
+def artifact(machine, layer):
+    return f'env-{machine}-{layer}-{key(machine, layer)}'
 
 
-def wanted_layers(wanted):
-    """'linux-x64/go wsl2' is one layer of the first machine and all of the second."""
-    layers = []
-    for each in wanted.split():
-        machine, _, layer = each.partition('/')
-        known = MACHINES[machine][1]
-        if layer and layer not in known:
-            raise SystemExit(f'{machine} has no layer {layer}')
-        layers += [(machine, layer)] if layer else [(machine, every) for every in known]
-    return layers
-
-
-def trusted_run(artifacts, branch):
-    """The run behind the newest artifact that main built. A fork can name its branch main too."""
-    usable = [each for each in artifacts if not each['expired'] and each['workflow_run']['head_branch'] == branch and
-              each['workflow_run']['head_repository_id'] == each['workflow_run']['repository_id']]
-    newest = max(usable, key=lambda each: each['created_at'], default=None)
-    return newest and (newest['workflow_run']['id'], newest['created_at'])
+def reusable_run(artifacts, branch=None):
+    """The run behind the newest usable artifact. A fork can name its branch main too."""
+    def usable(each, name):
+        run = each['workflow_run']
+        return not each['expired'] and run['head_branch'] == name and run['head_repository_id'] == run['repository_id']
+    for name in ('main', branch):
+        found = [each for each in artifacts if name and usable(each, name)]
+        if found:
+            newest = max(found, key=lambda each: each['created_at'])
+            return newest['workflow_run']['id'], f'{name}, {newest["created_at"]}'
+    return None
 
 
 def named(name):
@@ -78,24 +78,20 @@ def named(name):
     return json.loads(found.stdout)['artifacts']
 
 
-def resolve(wanted, fresh, branch, run, find=named):
-    current = key()
-    sources = {}
-    layers = wanted_layers(wanted)
-    found = {each: None if fresh else trusted_run(find(artifact(*each, current)), branch) for each in layers}
-    # The CLIs are tried out on the machine that builds them, which needs its other layers.
-    building = {machine for (machine, _), reusable in found.items() if not reusable}
-    for machine, layer in layers:
-        reused = machine not in building
-        sources[f'{machine}/{layer}'] = {'name': artifact(machine, layer, current),
-                                         'run': found[machine, layer][0] if reused else run}
-        print(f'{machine}/{layer}: ' + ('reused from run {}, built {}'.format(*found[machine, layer]) if reused
-                                        else 'built in this run'))
-    build = [{'machine': machine, 'runner': MACHINES[machine][0],
-              'layers': [layer for each, layer in layers if each == machine]} for machine in sorted(building)]
-    return {'key': current, 'sources': json.dumps(sources),
-            'build': json.dumps([each for each in build if not each['machine'].startswith('wsl')]),
-            'build-wsl': json.dumps([each for each in build if each['machine'].startswith('wsl')])}
+def resolve(fresh, branch, run, find=named):
+    layers = [(machine, layer) for machine, (_, _, known) in MACHINES.items() for layer in known]
+    with ThreadPoolExecutor(8) as pool:
+        found = dict(zip(layers, pool.map(lambda each: None if fresh else reusable_run(find(artifact(*each)), branch), layers)))
+    sources, outputs = {}, {}
+    for (machine, layer), reused in found.items():
+        sources[f'{machine}/{layer}'] = {'name': artifact(machine, layer), 'run': reused[0] if reused else run}
+        print(f'{machine}/{layer}: ' + (f'reused from {reused[1]}, run {reused[0]}' if reused else 'built in this run'))
+    for machine, (runner, distribution, known) in MACHINES.items():
+        build = {layer: artifact(machine, layer) for layer in known if not found[machine, layer]}
+        restore = {need for layer in build for need in NEEDS.get(layer, ()) if need in known and need not in build}
+        outputs[machine] = json.dumps({'runner': runner, 'distribution': distribution, 'build': build,
+                                       'restore': ' '.join(f'{machine}/{each}' for each in sorted(restore))}) if build else ''
+    return {'sources': json.dumps(sources), **outputs}
 
 
 def download(layer, source, folder):
@@ -125,24 +121,17 @@ def use(sources, layers, folder):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest='command', required=True)
-    commands.add_parser('key')
-    each = commands.add_parser('resolve')
-    each.add_argument('--layers', required=True)
-    each.add_argument('--branch', default='main')
-    each.add_argument('--run', type=int, required=True)
+    commands.add_parser('resolve')
     each = commands.add_parser('use')
     each.add_argument('--layers', required=True)
     each.add_argument('--folder', type=Path, required=True)
     args = parser.parse_args()
-    if args.command == 'key':
-        print(key())
-        return
     if args.command == 'use':
         use(os.environ['SOURCES'], args.layers, args.folder)
         return
+    found = resolve(os.environ['FRESH'] == 'true', os.environ['OWN_BRANCH'], int(os.environ['GITHUB_RUN_ID']))
     with open(os.environ['GITHUB_OUTPUT'], 'a', encoding='utf-8') as out:
-        for name, value in resolve(args.layers, os.environ.get('FRESH') == 'true', args.branch, args.run).items():
-            out.write(f'{name}={value}\n')
+        out.write(''.join(f'{name}={value}\n' for name, value in found.items()))
 
 
 if __name__ == '__main__':

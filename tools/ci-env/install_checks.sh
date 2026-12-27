@@ -1,5 +1,5 @@
 #!/bin/bash
-# Installs the programs the lint, security and release-build checks run into ~/checks/bin.
+# Installs the programs the lint, security and release-build checks run into ~/checks/bin, and packs them into $LAYERS/checks.
 set -euo pipefail
 bin=$HOME/checks/bin
 mkdir -p "$bin"
@@ -22,3 +22,4 @@ fetch goreleaser "$github/goreleaser/goreleaser/releases/download/v2.20.2/gorele
 GOBIN=$bin go install honnef.co/go/tools/cmd/staticcheck@2026.2.2
 # The latest one, as the check has always used. The nightly rebuild picks up a new release.
 GOBIN=$bin go install golang.org/x/vuln/cmd/govulncheck@latest
+python tools/ci-env/layer.py pack --out "$LAYERS/checks" --path "$HOME/checks" --search-path "$HOME/checks/bin"

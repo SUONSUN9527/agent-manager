@@ -1,6 +1,9 @@
 #!/bin/bash
 # Turns a new WSL 2 distribution into the test machine: Go, Node and a user the tests run as. Runs as root in a checkout.
 set -euo pipefail
+export DEBIAN_FRONTEND=noninteractive
+apt-get update
+apt-get install -y ca-certificates curl fish gcc git libc6-dev openssh-client openssh-server python3 tmux unzip zsh
 useradd --create-home --shell /bin/bash tester
 version=$(sed -n 's/^go //p' go.mod)
 curl -fsSL --retry 3 -o /tmp/go.tgz "https://go.dev/dl/go$version.linux-amd64.tar.gz"

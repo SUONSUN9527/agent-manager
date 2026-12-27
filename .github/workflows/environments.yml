@@ -1,205 +1,121 @@
 name: Environments
 
-# Builds the prebuilt test environments, see tools/ci-env/README.md. A run on main leaves them as artifacts every
-# later run can reuse. ci.yml and platforms.yml call this to find them, and it builds the ones that are missing.
-# Any other run keeps what it builds to itself.
+# Builds the missing layers of one prebuilt test machine and stores them as artifacts. ci.yml calls it, and
+# tools/ci-env/README.md describes the machines. The installation itself is in tools/ci-env, since the name of an
+# artifact follows the files there.
 on:
-  push:
-    branches: [main]
-    paths:
-      - .github/workflows/environments.yml
-      - tools/ci-env/**
-      - tools/e2e/install_clis.py
-      - clis/*/cli.toml
-      - go.mod
-  workflow_dispatch:
   workflow_call:
     inputs:
-      layers:
-        description: The machines, or single layers of them, the caller needs
+      machine:
+        description: The output of the environments job for this machine
         type: string
         required: true
-      fresh:
-        description: Install everything from scratch
-        type: boolean
-        default: false
-    outputs:
       sources:
         description: The run that holds each layer
-        value: ${{ jobs.resolve.outputs.sources }}
+        type: string
+        required: true
 
 permissions:
   contents: read
 
 jobs:
-  resolve:
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
+  build:
+    if: ${{ !fromJSON(inputs.machine).distribution }}
+    runs-on: ${{ fromJSON(inputs.machine).runner }}
+    timeout-minutes: 60
     permissions:
       contents: read
-      actions: read # Lists the artifacts of earlier runs.
-    outputs:
-      key: ${{ steps.resolve.outputs.key }}
-      sources: ${{ steps.resolve.outputs.sources }}
-      build: ${{ steps.resolve.outputs.build }}
-      build-wsl: ${{ steps.resolve.outputs.build-wsl }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - id: resolve
-        env:
-          GH_TOKEN: ${{ github.token }}
-          LAYERS: ${{ inputs.layers || 'linux-x64 linux-arm64 macos-arm64 macos-x64 windows-x64 windows-arm64 wsl2 wsl1' }}
-          FRESH: ${{ inputs.fresh }}
-        run: python3 tools/ci-env/environments.py resolve --layers "$LAYERS" --run "$GITHUB_RUN_ID"
-
-  build:
-    name: build ${{ matrix.machine }}
-    needs: resolve
-    if: needs.resolve.outputs.build != '[]'
-    runs-on: ${{ matrix.runner }}
-    timeout-minutes: 60
-    strategy:
-      fail-fast: false
-      matrix:
-        include: ${{ fromJSON(needs.resolve.outputs.build) }}
+      actions: read # Downloads the layers that are reused.
     env:
       PYTHONUTF8: '1'
-      KEY: ${{ needs.resolve.outputs.key }}
-    defaults:
-      run:
-        shell: bash
     steps:
-      - run: echo "LAYERS=$RUNNER_TEMP/layers" >> "$GITHUB_ENV"
+      - shell: bash
+        run: echo "LAYERS=$RUNNER_TEMP/layers" >> "$GITHUB_ENV"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Reuse the other layers
+        if: fromJSON(inputs.machine).restore
+        uses: ./.github/actions/use-environment # zizmor: ignore[self-repository] actionlint 1.7.12 rejects the $/ form
+        with:
+          sources: ${{ inputs.sources }}
+          layers: ${{ fromJSON(inputs.machine).restore }}
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
           cache: false
       - name: Go modules and compiled packages
-        if: contains(matrix.layers, 'go')
+        if: fromJSON(inputs.machine).build.go
+        shell: bash
         env:
-          MACHINE: ${{ matrix.machine }}
-        run: |
-          go mod download
-          go vet ./...
-          go test -run NoSuchTest ./... > /dev/null
-          case "$MACHINE" in
-            linux-x64) go test -race -run NoSuchTest -coverpkg=./... -coverprofile="$RUNNER_TEMP/coverage.out" -covermode=atomic ./... > /dev/null ;;
-            macos-arm64) go test -race -run NoSuchTest ./... > /dev/null ;;
-          esac
-          python tools/ci-env/layer.py pack --out "$LAYERS/go" --path "$(go env GOROOT)" --path "$(go env GOROOT).complete" \
-            --path "$(go env GOMODCACHE)" --path "$(go env GOCACHE)"
-      - name: tmux releases
-        if: contains(matrix.layers, 'mux') && runner.os == 'Linux'
-        run: |
-          tools/ci-env/install_tmux.sh
-          python tools/ci-env/layer.py pack --out "$LAYERS/mux" --path "$HOME/tmux"
-      - name: tmux and fish of Homebrew
-        if: contains(matrix.layers, 'mux') && runner.os == 'macOS'
-        env:
-          HOMEBREW_NO_AUTO_UPDATE: '1'
-          HOMEBREW_NO_INSTALL_CLEANUP: '1'
-        run: |
-          brew update
-          python tools/ci-env/layer.py snapshot --out "$RUNNER_TEMP/before-mux.json" "$(brew --prefix)"
-          brew install tmux fish
-          python tools/ci-env/layer.py pack --out "$LAYERS/mux" --since "$RUNNER_TEMP/before-mux.json"
-      - name: psmux
-        if: contains(matrix.layers, 'mux') && runner.os == 'Windows'
-        shell: pwsh
-        run: |
-          tools/ci-env/install_psmux.ps1
-          python tools/ci-env/layer.py pack --out "$env:LAYERS\mux" --path "$HOME\psmux" --search-path "$HOME\psmux"
-          "$HOME\psmux" >> $env:GITHUB_PATH
-      - name: Lint, security and release-build programs
-        if: contains(matrix.layers, 'checks')
-        run: |
-          tools/ci-env/install_checks.sh
-          python tools/ci-env/layer.py pack --out "$LAYERS/checks" --path "$HOME/checks" --search-path "$HOME/checks/bin"
-      - name: Every agent CLI
-        if: contains(matrix.layers, 'clis') && runner.os != 'Windows'
-        run: |
-          go build -o bin/am-real.exe .
-          roots=("$HOME" "$(npm prefix --global)")
-          if [ "$RUNNER_OS" = macOS ]; then roots+=(/Applications); fi
-          python tools/ci-env/layer.py snapshot --out "$RUNNER_TEMP/before.json" "${roots[@]}"
-          python tools/e2e/install_clis.py --path-file "$RUNNER_TEMP/path"
-          python tools/ci-env/layer.py pack --out "$LAYERS/clis" --since "$RUNNER_TEMP/before.json" --search-path-file "$RUNNER_TEMP/path"
-      # From PowerShell, as users do. Git Bash puts a tar first that some installers cannot use.
-      - name: Every agent CLI
-        if: contains(matrix.layers, 'clis') && runner.os == 'Windows'
-        shell: pwsh
-        run: |
-          $PSNativeCommandUseErrorActionPreference = $true
-          go build -o bin/am-real.exe .
-          python tools/ci-env/layer.py snapshot --out "$env:RUNNER_TEMP\before.json" $HOME (npm prefix --global)
-          python tools/e2e/install_clis.py --path-file "$env:RUNNER_TEMP\path"
-          python tools/ci-env/layer.py pack --out "$env:LAYERS\clis" --since "$env:RUNNER_TEMP\before.json" --search-path-file "$env:RUNNER_TEMP\path"
-      # A machine whose fresh installation does not work is never stored.
-      - name: Drive every agent CLI where it was installed
-        if: contains(matrix.layers, 'clis')
-        shell: pwsh
-        run: |
-          $entries = @(Get-Content "$env:RUNNER_TEMP/path")
-          $env:PATH = ($entries + $env:PATH) -join [IO.Path]::PathSeparator
-          python tools/e2e/real_clis.py --own-home --binary bin/am-real.exe --evidence "$RUNNER_TEMP/evidence"
+          MACHINE: ${{ runner.os == 'Linux' && runner.arch == 'X64' && 'linux-x64' || runner.os == 'macOS' && runner.arch == 'ARM64' && 'macos-arm64' || '' }}
+        run: tools/ci-env/build_go.sh
       - name: Store the go layer
-        if: contains(matrix.layers, 'go')
+        if: fromJSON(inputs.machine).build.go
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: env-${{ matrix.machine }}-go-${{ env.KEY }}
+          name: ${{ fromJSON(inputs.machine).build.go }}
           path: ${{ env.LAYERS }}/go
           compression-level: 0
           overwrite: true
           if-no-files-found: error
-          retention-days: ${{ github.ref == 'refs/heads/main' && 5 || 1 }}
+          retention-days: ${{ github.ref == 'refs/heads/main' && 5 || 3 }}
+      - name: tmux releases
+        if: fromJSON(inputs.machine).build.mux && runner.os == 'Linux'
+        run: tools/ci-env/install_tmux.sh
+      - name: tmux and fish of Homebrew
+        if: fromJSON(inputs.machine).build.mux && runner.os == 'macOS'
+        run: tools/ci-env/install_brew.sh
+      - name: psmux
+        if: fromJSON(inputs.machine).build.mux && runner.os == 'Windows'
+        run: tools/ci-env/install_psmux.ps1
       - name: Store the mux layer
-        if: contains(matrix.layers, 'mux')
+        if: fromJSON(inputs.machine).build.mux
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: env-${{ matrix.machine }}-mux-${{ env.KEY }}
+          name: ${{ fromJSON(inputs.machine).build.mux }}
           path: ${{ env.LAYERS }}/mux
           compression-level: 0
           overwrite: true
           if-no-files-found: error
-          retention-days: ${{ github.ref == 'refs/heads/main' && 5 || 1 }}
+          retention-days: ${{ github.ref == 'refs/heads/main' && 5 || 3 }}
+      - name: Lint, security and release-build programs
+        if: fromJSON(inputs.machine).build.checks
+        run: tools/ci-env/install_checks.sh
       - name: Store the checks layer
-        if: contains(matrix.layers, 'checks')
+        if: fromJSON(inputs.machine).build.checks
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: env-${{ matrix.machine }}-checks-${{ env.KEY }}
+          name: ${{ fromJSON(inputs.machine).build.checks }}
           path: ${{ env.LAYERS }}/checks
           compression-level: 0
           overwrite: true
           if-no-files-found: error
-          retention-days: ${{ github.ref == 'refs/heads/main' && 5 || 1 }}
+          retention-days: ${{ github.ref == 'refs/heads/main' && 5 || 3 }}
+      - name: Every agent CLI
+        if: fromJSON(inputs.machine).build.clis
+        shell: pwsh
+        run: tools/ci-env/build_clis.ps1
       - name: Store the clis layer
-        if: contains(matrix.layers, 'clis')
+        if: fromJSON(inputs.machine).build.clis
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: env-${{ matrix.machine }}-clis-${{ env.KEY }}
+          name: ${{ fromJSON(inputs.machine).build.clis }}
           path: ${{ env.LAYERS }}/clis
           compression-level: 0
           overwrite: true
           if-no-files-found: error
-          retention-days: ${{ github.ref == 'refs/heads/main' && 5 || 1 }}
+          retention-days: ${{ github.ref == 'refs/heads/main' && 5 || 3 }}
 
   build-wsl:
-    name: build ${{ matrix.machine }}
-    needs: resolve
-    if: needs.resolve.outputs.build-wsl != '[]'
-    runs-on: ${{ matrix.runner }}
+    if: fromJSON(inputs.machine).distribution
+    runs-on: ${{ fromJSON(inputs.machine).runner }}
     timeout-minutes: 60
-    strategy:
-      fail-fast: false
-      matrix:
-        include: ${{ fromJSON(needs.resolve.outputs.build-wsl) }}
+    permissions:
+      contents: read
+      actions: read # Downloads the layers that are reused.
     env:
-      KEY: ${{ needs.resolve.outputs.key }}
+      DISTRIBUTION: ${{ fromJSON(inputs.machine).distribution }}
     defaults:
       run:
         shell: pwsh
@@ -212,77 +128,56 @@ jobs:
         with:
           persist-credentials: false
       - uses: Vampire/setup-wsl@4c48163d9f981914dd8caa0fc335fe19cca5bff4 # v7.2.0
-        if: matrix.machine == 'wsl2'
+        if: fromJSON(inputs.machine).build.base || fromJSON(inputs.machine).build.ssh
         with:
-          distribution: Ubuntu-24.04
-          wsl-version: 2
+          distribution: ${{ env.DISTRIBUTION }}
+          wsl-version: ${{ fromJSON(inputs.machine).build.ssh && 1 || 2 }}
           use-cache: false
-          additional-packages: ca-certificates curl fish gcc git libc6-dev openssh-client openssh-server python3 tmux unzip zsh
-      - name: Go, Node and compiled packages
-        if: matrix.machine == 'wsl2'
-        run: |
-          $PSNativeCommandUseErrorActionPreference = $true
-          wsl --distribution Ubuntu-24.04 --user root --exec bash tools/ci-env/wsl_base.sh
-          wsl --terminate Ubuntu-24.04
-          New-Item -ItemType Directory "$env:LAYERS\base" | Out-Null
-          wsl --export Ubuntu-24.04 "$env:LAYERS\base\machine.vhdx" --format vhd
-          zstd -q -T0 -3 --rm "$env:LAYERS\base\machine.vhdx"
-      - name: Every agent CLI
-        if: matrix.machine == 'wsl2' && contains(matrix.layers, 'clis')
-        run: |
-          $PSNativeCommandUseErrorActionPreference = $true
-          wsl --distribution Ubuntu-24.04 --user root --exec copy-code code
-          wsl --distribution Ubuntu-24.04 --user root --exec as-tester code 'python3 tools/e2e/install_clis.py --path-file ~/.agent-cli-path'
-          wsl --terminate Ubuntu-24.04
-          New-Item -ItemType Directory "$env:LAYERS\clis" | Out-Null
-          wsl --export Ubuntu-24.04 "$env:LAYERS\clis\machine.vhdx" --format vhd
-          zstd -q -T0 -3 --rm "$env:LAYERS\clis\machine.vhdx"
-      - name: Drive every agent CLI where it was installed
-        if: matrix.machine == 'wsl2' && contains(matrix.layers, 'clis')
-        run: wsl --distribution Ubuntu-24.04 --user root --exec as-tester code 'go build -o /tmp/am-real . && python3 tools/e2e/real_clis.py --binary /tmp/am-real'
-      - uses: Vampire/setup-wsl@4c48163d9f981914dd8caa0fc335fe19cca5bff4 # v7.2.0
-        if: matrix.machine == 'wsl1'
-        with:
-          distribution: Ubuntu-22.04
-          wsl-version: 1
-          use-cache: false
-          additional-packages: openssh-server tmux
       - name: sshd
-        if: matrix.machine == 'wsl1'
-        run: |
-          $PSNativeCommandUseErrorActionPreference = $true
-          wsl --distribution Ubuntu-22.04 --user root --exec bash tools/ci-env/wsl_ssh.sh
-          wsl --terminate Ubuntu-22.04
-          New-Item -ItemType Directory "$env:LAYERS\ssh" | Out-Null
-          wsl --export Ubuntu-22.04 "$env:LAYERS\ssh\machine.tar"
-          zstd -q -T0 -3 --rm "$env:LAYERS\ssh\machine.tar"
-      - name: Store the base layer
-        if: contains(matrix.layers, 'base')
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: env-${{ matrix.machine }}-base-${{ env.KEY }}
-          path: ${{ env.LAYERS }}/base
-          compression-level: 0
-          overwrite: true
-          if-no-files-found: error
-          retention-days: ${{ github.ref == 'refs/heads/main' && 5 || 1 }}
-      - name: Store the clis layer
-        if: contains(matrix.layers, 'clis')
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: env-${{ matrix.machine }}-clis-${{ env.KEY }}
-          path: ${{ env.LAYERS }}/clis
-          compression-level: 0
-          overwrite: true
-          if-no-files-found: error
-          retention-days: ${{ github.ref == 'refs/heads/main' && 5 || 1 }}
+        if: fromJSON(inputs.machine).build.ssh
+        run: tools/ci-env/build_wsl.ps1 -Layer ssh -Distribution $env:DISTRIBUTION
       - name: Store the ssh layer
-        if: contains(matrix.layers, 'ssh')
+        if: fromJSON(inputs.machine).build.ssh
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: env-${{ matrix.machine }}-ssh-${{ env.KEY }}
+          name: ${{ fromJSON(inputs.machine).build.ssh }}
           path: ${{ env.LAYERS }}/ssh
           compression-level: 0
           overwrite: true
           if-no-files-found: error
-          retention-days: ${{ github.ref == 'refs/heads/main' && 5 || 1 }}
+          retention-days: ${{ github.ref == 'refs/heads/main' && 5 || 3 }}
+      - name: Go, Node and compiled packages
+        if: fromJSON(inputs.machine).build.base
+        run: tools/ci-env/build_wsl.ps1 -Layer base -Distribution $env:DISTRIBUTION
+      - name: Store the base layer
+        if: fromJSON(inputs.machine).build.base
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ fromJSON(inputs.machine).build.base }}
+          path: ${{ env.LAYERS }}/base
+          compression-level: 0
+          overwrite: true
+          if-no-files-found: error
+          retention-days: ${{ github.ref == 'refs/heads/main' && 5 || 3 }}
+      - name: Start the new base machine
+        if: fromJSON(inputs.machine).build.clis && fromJSON(inputs.machine).build.base
+        run: tools/ci-env/use_wsl.ps1 "$env:LAYERS\base"
+      - name: Reuse the base machine
+        if: fromJSON(inputs.machine).restore
+        uses: ./.github/actions/use-environment # zizmor: ignore[self-repository] actionlint 1.7.12 rejects the $/ form
+        with:
+          sources: ${{ inputs.sources }}
+          layers: ${{ fromJSON(inputs.machine).restore }}
+      - name: Every agent CLI
+        if: fromJSON(inputs.machine).build.clis
+        run: tools/ci-env/build_wsl.ps1 -Layer clis -Distribution $env:DISTRIBUTION
+      - name: Store the clis layer
+        if: fromJSON(inputs.machine).build.clis
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ fromJSON(inputs.machine).build.clis }}
+          path: ${{ env.LAYERS }}/clis
+          compression-level: 0
+          overwrite: true
+          if-no-files-found: error
+          retention-days: ${{ github.ref == 'refs/heads/main' && 5 || 3 }}

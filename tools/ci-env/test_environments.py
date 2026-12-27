@@ -20,65 +20,103 @@ def artifact(run, created, branch='main', head=1, expired=False):
             'workflow_run': {'id': run, 'head_branch': branch, 'head_repository_id': head, 'repository_id': 1}}
 
 
-class TrustedRun(unittest.TestCase):
+class ReusableRun(unittest.TestCase):
     def test_takes_the_newest_one_of_main(self):
-        found = environments.trusted_run([artifact(1, '2026-01-01'), artifact(3, '2026-01-03'), artifact(2, '2026-01-02')], 'main')
-        self.assertEqual(found, (3, '2026-01-03'))
+        stored = [artifact(1, '2026-01-01'), artifact(3, '2026-01-03'), artifact(2, '2026-01-02')]
+        self.assertEqual(environments.reusable_run(stored)[0], 3)
 
-    def test_refuses_pull_requests_forks_and_expired_ones(self):
-        for refused in (artifact(1, '2026-01-01', branch='fix/x'), artifact(1, '2026-01-01', head=2),
-                        artifact(1, '2026-01-01', head=None), artifact(1, '2026-01-01', expired=True)):
-            self.assertIsNone(environments.trusted_run([refused], 'main'))
+    def test_prefers_main_over_the_own_branch(self):
+        stored = [artifact(1, '2026-01-01'), artifact(2, '2026-01-02', branch='fix/x')]
+        self.assertEqual(environments.reusable_run(stored, 'fix/x')[0], 1)
+        self.assertEqual(environments.reusable_run(stored[1:], 'fix/x')[0], 2)
+
+    def test_refuses_other_branches_forks_and_expired_ones(self):
+        for refused in (artifact(1, '2026-01-01', branch='fix/y'), artifact(1, '2026-01-01', head=2),
+                        artifact(1, '2026-01-01', branch='fix/x', head=2), artifact(1, '2026-01-01', head=None),
+                        artifact(1, '2026-01-01', expired=True)):
+            self.assertIsNone(environments.reusable_run([refused], 'fix/x'))
 
 
 class Resolve(unittest.TestCase):
-    def resolve(self, wanted, stored, fresh=False):
+    def resolve(self, stored, fresh=False):
         with contextlib.redirect_stdout(io.StringIO()):
-            found = environments.resolve(wanted, fresh, 'main', 99,
+            found = environments.resolve(fresh, '', 99,
                                          lambda name: [artifact(7, '2026-01-01')] if any(each in name for each in stored) else [])
-        return {name: json.loads(value) if name != 'key' else value for name, value in found.items()}
+        return {name: json.loads(value) if value else None for name, value in found.items()}
 
-    def test_reuses_what_main_built(self):
-        found = self.resolve('linux-x64/go wsl2', ['linux-x64-go', 'wsl2-base', 'wsl2-clis'])
-        self.assertEqual((found['build'], found['build-wsl']), ([], []))
+    def test_builds_nothing_when_main_has_it_all(self):
+        found = self.resolve(['env-'])
+        self.assertEqual({found[machine] for machine in environments.MACHINES}, {None})
         self.assertEqual({each['run'] for each in found['sources'].values()}, {7})
 
-    def test_builds_every_wanted_layer_of_a_machine_that_misses_one(self):
-        found = self.resolve('linux-x64/go linux-x64/clis macos-arm64/go', ['linux-x64-go', 'macos-arm64-go'])
-        self.assertEqual(found['build'], [{'machine': 'linux-x64', 'runner': 'ubuntu-latest', 'layers': ['go', 'clis']}])
-        self.assertEqual({name: each['run'] for name, each in found['sources'].items()},
-                         {'linux-x64/go': 99, 'linux-x64/clis': 99, 'macos-arm64/go': 7})
+    def test_builds_only_the_missing_layer_and_restores_what_it_needs(self):
+        found = self.resolve(['env-linux-x64-go', 'env-linux-x64-mux', 'env-linux-x64-checks'])
+        machine = found['linux-x64']
+        self.assertEqual(list(machine['build']), ['clis'])
+        self.assertEqual(machine['restore'], 'linux-x64/go linux-x64/mux')
+        self.assertEqual((found['sources']['linux-x64/clis']['run'], found['sources']['linux-x64/go']['run']), (99, 7))
 
     def test_fresh_reuses_nothing(self):
-        found = self.resolve('wsl1', ['wsl1'], fresh=True)
-        self.assertEqual([each['machine'] for each in found['build-wsl']], ['wsl1'])
+        found = self.resolve(['env-'], fresh=True)
+        for machine, (_, _, layers) in environments.MACHINES.items():
+            self.assertEqual(sorted(found[machine]['build']), sorted(layers))
+            self.assertEqual(found[machine]['restore'], '')
 
-    def test_every_layer_a_workflow_names_exists(self):
-        for name in ('ci.yml', 'platforms.yml'):
-            text = (environments.ROOT / '.github/workflows' / name).read_text(encoding='utf-8')
-            for layers in re.findall(r'^\s+layers: ([a-z][^$\n]*)$', text, re.MULTILINE):
-                self.assertTrue(environments.wanted_layers(layers))
+
+class Workflow(unittest.TestCase):
+    def setUp(self):
+        self.text = (environments.ROOT / '.github/workflows/ci.yml').read_text(encoding='utf-8')
+        self.jobs = re.split(r'(?m)^  (?=[a-z][\w-]*:$)', self.text[self.text.index('\njobs:\n'):])
+
+    def test_every_job_waits_for_the_machines_it_uses(self):
+        checked = set()
+        for job in self.jobs:
+            used = {machine for machine, layer in re.findall(r'\b([a-z]+\d?(?:-[a-z]+\d+)?)/([a-z]+)\b', job)
+                    if layer in environments.MACHINES.get(machine, (0, 0, {}))[2]}
+            for machine in used:
+                self.assertIn(f'build-{machine}', re.search(r'needs: (.*)', job).group(1), job.split(':')[0])
+            checked |= used
+        self.assertEqual(checked, set(environments.MACHINES))
+
+    def test_every_machine_has_one_build_job(self):
+        for machine in environments.MACHINES:
+            self.assertEqual(self.text.count(f'machine: ${{{{ needs.environments.outputs.{machine} }}}}'), 1)
 
 
 class Key(unittest.TestCase):
-    def test_follows_install_definitions_only(self):
+    def test_changes_only_with_what_defines_the_layer(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
-            for path in ('.github/workflows/environments.yml', 'tools/ci-env/a.sh', 'tools/e2e/install_clis.py'):
-                (root / path).parent.mkdir(parents=True, exist_ok=True)
-                (root / path).write_text('one')
+            shutil.copytree(environments.ROOT / 'tools/ci-env', root / 'tools/ci-env', ignore=shutil.ignore_patterns('__pycache__'))
+            (root / 'tools/e2e').mkdir()
+            shutil.copy(environments.ROOT / 'tools/e2e/install_clis.py', root / 'tools/e2e')
             (root / 'clis/x').mkdir(parents=True)
-            cli = root / 'clis/x/cli.toml'
-            cli.write_text('command = "x"\nlabel = "a"\n[install]\nunix = "one"\n')
-            (root / 'go.mod').write_text('module m\n\ngo 1.27.5\n')
-            first = environments.key(root)
-            cli.write_text('command = "x"\nlabel = "b"\n[install]\nunix = "one"\n')
-            (root / 'go.mod').write_text('module m\n\ngo 1.27.5\n\nrequire a/b v1.0.0\n')
-            self.assertEqual(environments.key(root), first)
-            cli.write_text('command = "x"\nlabel = "b"\n[install]\nunix = "two"\n')
-            second = environments.key(root)
-            (root / 'tools/ci-env/a.sh').write_text('two')
-            self.assertEqual(len({first, second, environments.key(root)}), 3)
+            cli, module = root / 'clis/x/cli.toml', root / 'go.mod'
+
+            def definition(label, unix):
+                cli.write_text(f'command = "x"\nlabel = "{label}"\n[install]\nunix = "{unix}"\n')
+
+            def keys():
+                return {(machine, layer): environments.key(machine, layer, root)
+                        for machine, (_, _, layers) in environments.MACHINES.items() for layer in layers}
+
+            def changed(before):
+                return {layer for (_, layer), now in keys().items() if now != before[_, layer]}
+            definition('a', 'one')
+            module.write_text('module m\n\ngo 1.27.5\n')
+            first = keys()
+            self.assertEqual(len(set(first.values())), len(first))
+            definition('b', 'one')
+            module.write_text('module m\n\ngo 1.27.5\n\nrequire a/b v1.0.0\n')
+            self.assertEqual(changed(first), set())
+            definition('b', 'two')
+            self.assertEqual(changed(first), {'clis'})
+            second = keys()
+            (root / 'tools/ci-env/install_tmux.sh').write_text('two')
+            self.assertEqual(changed(second), {'mux'})
+            third = keys()
+            module.write_text('module m\n\ngo 1.28.0\n')
+            self.assertTrue({'go', 'base'} <= changed(third) and 'mux' not in changed(third))
 
 
 @unittest.skipUnless(shutil.which('zstd'), 'needs zstd')

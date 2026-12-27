@@ -1,7 +1,7 @@
 #!/bin/sh
 # Every terminal scenario, every login shell, and the SSH client against a real sshd on this machine.
 set -u
-cd "$(dirname "$0")/../.."
+cd "$(dirname "$0")/../.." || exit 1
 unset TMUX TMUX_PANE
 dir=$(mktemp -d /tmp/amall.XXXXXX)
 trap 'test -f "$dir/sshd.pid" && kill "$(cat "$dir/sshd.pid")"; rm -rf "$dir"' EXIT

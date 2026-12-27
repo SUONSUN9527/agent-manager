@@ -1,5 +1,5 @@
 #!/bin/bash
-# Builds every tmux release the tests run on from source, each into ~/tmux/<version>.
+# Builds every tmux release the tests run on from source, each into ~/tmux/<version>, and packs them into $LAYERS/mux.
 set -euo pipefail
 sudo apt-get update
 sudo apt-get install -y bison build-essential libevent-dev libncurses-dev pkg-config
@@ -27,3 +27,5 @@ build 3.4 551ab8dea0bf505c0ad6b7bb35ef567cdde0ccb84357df142c254f35a23e19aa
 build 3.5a 16216bd0877170dfcc64157085ba9013610b12b082548c7c9542cc0103198951
 build 3.7c 7c60cae9a0e25288e2e24750aafc9e8800fc7fd4555e447e1b29ee4201cfb3bf
 build 3.8a fabf29af2d69e2760f3d07aed912f281907290a25ec4459e31e4b8cff154d0c9
+cd "$GITHUB_WORKSPACE"
+python tools/ci-env/layer.py pack --out "$LAYERS/mux" --path "$HOME/tmux"
