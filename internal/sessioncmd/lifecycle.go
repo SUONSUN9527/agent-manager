@@ -92,6 +92,15 @@ type ArchiveResult struct {
 	GroupPath    string
 	Archived     bool
 	LabelError   error
+	// Warning is set when a restore started an agent without the
+	// agent-manager tools because registering them timed out.
+	Warning string
+}
+
+// Caveat is what the UI reports after a restore that went through; see
+// LaunchResult.Caveat.
+func (r ArchiveResult) Caveat() error {
+	return caveat(r.LabelError, r.Warning)
 }
 
 type DeleteSelection struct {
@@ -541,8 +550,11 @@ func (l *Lifecycle) SetArchivedForSession(callerID, targetID string, archived bo
 	if err != nil {
 		return Session{}, err
 	}
-	if archived && (target.ID == callerID || (caller.ParentID != "" && caller.ParentID == target.ID)) {
+	if archived && target.ID == callerID {
 		return Session{}, fmt.Errorf("a session archives itself with %s, which waits for this turn to end", words.ArchiveSelf)
+	}
+	if archived && caller.ParentID != "" && caller.ParentID == target.ID {
+		return Session{}, fmt.Errorf("this session is nested under %s, so archiving %s would stop it too; archive %s from the manager or from a session outside it", target.Name, target.Name, target.Name)
 	}
 	if !archived && !target.Archived {
 		return runtime.sessionInfo(target, l.runtime.Driver.Exists(target.ID), false), nil
@@ -564,7 +576,9 @@ func (l *Lifecycle) SetArchivedForSession(callerID, targetID string, archived bo
 			return Session{}, err
 		}
 		restored := result.Sessions[0]
-		return runtime.sessionInfo(restored, l.runtime.Driver.Exists(restored.ID), false), nil
+		info := runtime.sessionInfo(restored, l.runtime.Driver.Exists(restored.ID), false)
+		info.Warning = result.Warning
+		return info, nil
 	}
 	// Some CLIs keep the conversation they are on only while they run,
 	// and no manager screen may be open to have followed it.
@@ -647,8 +661,10 @@ func (l *Lifecycle) RestoreForHuman(selection ArchiveSelection, pane PaneSize) (
 	started := map[string]bool{}
 	groupChanged := false
 	var labelErr error
+	// Sessions of one tool that time out together report the same text, once.
+	var warnings []string
 	partial := func() ArchiveResult {
-		return ArchiveResult{Sessions: restored, GroupPath: selection.GroupPath, LabelError: labelErr, GroupChanged: groupChanged}
+		return ArchiveResult{Sessions: restored, GroupPath: selection.GroupPath, LabelError: labelErr, Warning: strings.Join(warnings, "; "), GroupChanged: groupChanged}
 	}
 	// A failed archive write must not leave newly started panes running
 	// outside the active inventory.
@@ -684,6 +700,9 @@ func (l *Lifecycle) RestoreForHuman(selection ArchiveSelection, pane PaneSize) (
 			sess = result.Session
 			started[sess.ID] = true
 			labelErr = errors.Join(labelErr, result.LabelError)
+			if result.Warning != "" && !slices.Contains(warnings, result.Warning) {
+				warnings = append(warnings, result.Warning)
+			}
 		}
 		restored = append(restored, sess)
 		if selection.GroupPath == "" {

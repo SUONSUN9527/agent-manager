@@ -1077,7 +1077,7 @@ func TestSessionToolAnnotationsDescribeLocalRisk(t *testing.T) {
 	}
 	// A rename is the change this test exists to catch, and reading the
 	// annotations off a tool that is no longer there panics the package.
-	for _, name := range []string{"list_sessions", "read_session", "list_groups", "kill_session", "delete_session", "kill_self", "archive_self", "create_session", "send_session"} {
+	for _, name := range []string{"list_sessions", "read_session", "list_groups", "kill_session", "delete_session", "kill_self", "archive_self", "archive_session", "create_session", "send_session"} {
 		if tools[name] == nil {
 			t.Fatalf("%s is not registered", name)
 		}

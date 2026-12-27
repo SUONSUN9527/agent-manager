@@ -11,6 +11,7 @@ import (
 
 	"github.com/YoanWai/agent-manager/internal/conversation"
 	"github.com/YoanWai/agent-manager/internal/hooks"
+	"github.com/YoanWai/agent-manager/internal/mcpreg"
 	"github.com/YoanWai/agent-manager/internal/status"
 	"github.com/YoanWai/agent-manager/internal/store"
 	"github.com/YoanWai/agent-manager/internal/testenv"
@@ -84,6 +85,8 @@ func TestSessionsArchiveHidesAndRestores(t *testing.T) {
 }
 
 // A terminal nested under the target would stop its own pane mid-command.
+// archive_self refuses a terminal, so the refusal names where the archive
+// can run instead.
 func TestSessionsArchiveRefusesATerminalUnderTheTarget(t *testing.T) {
 	h := newSessionHarness(t)
 	worker, err := h.sessions.Create(h.caller.ID, CreateSessionOptions{Name: "worker"})
@@ -91,8 +94,9 @@ func TestSessionsArchiveRefusesATerminalUnderTheTarget(t *testing.T) {
 	terminal, err := h.terminals.Create(worker.ID, CreateTerminalOptions{})
 	testenv.Must(t, err)
 
-	if _, err := h.sessions.Archive(terminal.ID, worker.ID, true); err == nil || !strings.Contains(err.Error(), "archive_self") {
-		t.Fatalf("archiving the agent a terminal is nested under = %v, want archive_self named", err)
+	_, err = h.sessions.Archive(terminal.ID, worker.ID, true)
+	if err == nil || !strings.Contains(err.Error(), "from the manager or from a session outside it") || strings.Contains(err.Error(), "archive_self") {
+		t.Fatalf("archiving the agent a terminal is nested under = %v, want the way to archive it from outside named", err)
 	}
 	for _, id := range []string{worker.ID, terminal.ID} {
 		if !h.driver.Exists(id) {
@@ -181,6 +185,46 @@ func TestSessionsRestoreRevivesTheSessionLikeTheRestoreKey(t *testing.T) {
 		t.Fatalf("restored = %+v, pane exists %v; want it unarchived and running again", restored, h.driver.Exists(worker.ID))
 	}
 	waitForSessionOutput(t, h.sessions, h.caller.ID, worker.ID, "resumed")
+}
+
+// Restore starts the session again, so a CLI that stops answering while the
+// manager registers the MCP server is reported the way a revive reports it:
+// agent-manager archive --restore and archive_session both print the result.
+func TestSessionsRestoreReportsAnMCPRegistrationThatTimesOut(t *testing.T) {
+	testenv.SkipPOSIXShell(t)
+	bin := t.TempDir()
+	testenv.Must(t, os.WriteFile(filepath.Join(bin, "grok"), []byte("#!/bin/sh\nexec sleep 30\n"), 0o755))
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	saved := mcpreg.RegistrationTimeout
+	mcpreg.RegistrationTimeout = 300 * time.Millisecond
+	t.Cleanup(func() { mcpreg.RegistrationTimeout = saved })
+
+	h := newSessionHarness(t)
+	h.sessions.loadConfig = testConfigLoader(t, sessionConfig+`
+[clis.slowmcp]
+command = "echo started"
+revive_command = "echo restarted"
+mcp = "grok"
+default_status = "idle"
+`)
+	created, err := h.sessions.Create(h.caller.ID, CreateSessionOptions{Name: "slow", Tool: "slowmcp"})
+	testenv.Must(t, err)
+	waitForSessionOutput(t, h.sessions, h.caller.ID, created.ID, "started")
+	if _, err := h.sessions.Archive(h.caller.ID, created.ID, true); err != nil {
+		t.Fatalf("Archive: %v", err)
+	}
+
+	restored, err := h.sessions.Archive(h.caller.ID, created.ID, false)
+	if err != nil {
+		t.Fatalf("restore failed on a registration timeout: %v", err)
+	}
+	if !strings.Contains(restored.Warning, "grok MCP registration did not finish within 300ms") {
+		t.Fatalf("restored.Warning = %q, want the timeout named", restored.Warning)
+	}
+	if !strings.Contains(FormatArchiveState(restored), "warning: "+restored.Warning) {
+		t.Fatalf("FormatArchiveState = %q, want the warning shown", FormatArchiveState(restored))
+	}
+	waitForSessionOutput(t, h.sessions, h.caller.ID, created.ID, "restarted")
 }
 
 // An agent that exits leaves its window open on the shell it was launched
