@@ -42,7 +42,7 @@ Go modules added since the last build are downloaded by the job that needs them.
 | Windows arm64 | `tests (windows arm64)` | `real-clis (windows-arm)` | 13, as above |
 | WSL 2 x64 | `wsl2 (tests)` | `wsl2 (scenarios)` | all 14 |
 
-- **tmux:** 3.1c, 3.2a, 3.3a, 3.4, 3.5a, 3.7c and 3.8a from source, 3.6 of Ubuntu, and the current one of Homebrew.
+- **tmux:** 3.1c, 3.2a, 3.3a, 3.4, 3.5a, 3.7c and 3.8a from source, 3.6 of Ubuntu, and the current one of Homebrew on Apple silicon.
 - **psmux:** 3.4.0, on x64 and arm64.
 - **Shells:** sh, bash, zsh, fish and dash on macOS and WSL 2, those of the runner on Linux, PowerShell 7 on Windows.
 - **SSH clients:** OpenSSH on Linux, macOS and WSL 2, and the `ssh.exe` of Windows against a Linux host.

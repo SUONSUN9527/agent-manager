@@ -20,7 +20,9 @@ ANCHOR = Path(Path.home().anchor)
 SKIPPED = {each.lower() for each in (
     'work', 'actions-runner', 'runners', '.npm', '.cache/uv', '.cache/pip', '.bun/install/cache', 'Library/Caches',
     'Library/Logs', 'AppData/Local/Temp', 'AppData/Local/npm-cache', 'AppData/Local/uv/cache',
-    'AppData/Local/Packages', 'AppData/Local/Microsoft/Windows', 'AppData/Local/CrashDumps')}
+    'AppData/Local/Packages', 'AppData/Local/Microsoft/Windows', 'AppData/Local/CrashDumps',
+    # Store aliases such as bash.exe, which come with Windows and cannot be read.
+    'AppData/Local/Microsoft/WindowsApps', '.hermes/cache/pnpm', '.hermes/cache/uv')}
 
 
 def is_link(path):

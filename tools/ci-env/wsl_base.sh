@@ -17,7 +17,7 @@ rm /tmp/go.tgz /tmp/sums "/tmp/$node"
 chmod -R a+rwX /usr/local/lib/node_modules /usr/local/bin
 # A Windows program on PATH must not stand in for a Linux one.
 printf '[boot]\nsystemd=true\n[interop]\nappendWindowsPath=false\n' >/etc/wsl.conf
-touch /home/tester/.agent-cli-path
+install -o tester -g tester /dev/null /home/tester/.agent-cli-path
 cat >/usr/local/bin/as-tester <<'SCRIPT'
 #!/bin/sh
 path=/usr/local/go/bin:/usr/local/bin:/usr/bin:/bin$(sed 's/^/:/' /home/tester/.agent-cli-path | tr -d '\n')

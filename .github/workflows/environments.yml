@@ -64,8 +64,11 @@ jobs:
         if: fromJSON(inputs.machine).build.mux && runner.os == 'Linux'
         run: tools/ci-env/install_tmux.sh
       - name: tmux and fish of Homebrew
-        if: fromJSON(inputs.machine).build.mux && runner.os == 'macOS'
+        if: fromJSON(inputs.machine).build.mux && runner.os == 'macOS' && runner.arch == 'ARM64'
         run: tools/ci-env/install_brew.sh
+      - name: tmux and fish for Intel
+        if: fromJSON(inputs.machine).build.mux && runner.os == 'macOS' && runner.arch == 'X64'
+        run: tools/ci-env/install_macos_intel.sh
       - name: psmux
         if: fromJSON(inputs.machine).build.mux && runner.os == 'Windows'
         run: tools/ci-env/install_psmux.ps1

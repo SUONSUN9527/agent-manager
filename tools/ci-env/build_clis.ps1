@@ -3,6 +3,13 @@
 # that some Windows installers cannot use.
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $true
+if ($IsWindows -and -not (Get-Command winget -ErrorAction Ignore)) {
+    # Copilot is installed with winget, which the arm64 runner image lacks.
+    Install-Module Microsoft.WinGet.Client -RequiredVersion 1.29.380 -Repository PSGallery -Force
+    Repair-WinGetPackageManager -Latest
+    $env:PATH += ";$env:LOCALAPPDATA\Microsoft\WindowsApps"
+    winget --version
+}
 go build -o bin/am-real.exe .
 $roots = @($HOME, (npm prefix --global))
 if ($IsMacOS) { $roots += '/Applications' }
