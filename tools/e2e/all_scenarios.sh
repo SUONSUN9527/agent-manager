@@ -1,5 +1,5 @@
 #!/bin/sh
-# Every terminal scenario, and the SSH client against a real sshd on this machine.
+# Every terminal scenario, every login shell, and the SSH client against a real sshd on this machine.
 set -u
 cd "$(dirname "$0")/../.."
 unset TMUX TMUX_PANE
@@ -19,6 +19,9 @@ run scenarios --glyph-mode basic
 run failure_scenarios
 run blocked_scenarios
 run ssh_scenarios
+# The shells this machine must have, separated by spaces. Any other one it has is tried too.
+# shellcheck disable=SC2086
+run shells --require ${AM_E2E_SHELLS:-sh}
 
 # Nothing in the home folder changes: the client reads its own config through a wrapper, and the login shell
 # the server starts finds this build and tmux first.

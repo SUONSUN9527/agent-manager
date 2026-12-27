@@ -2,7 +2,7 @@
 """Installs every agent CLI with the command its clis/<name>/cli.toml gives users.
 
 For a disposable machine only: the installers change the home folder. Prints the PATH entries the
-installers added, or appends them to $GITHUB_PATH. Python 3.11+ standard library only.
+installers added, appends them to $GITHUB_PATH, or writes them to --path-file. Python 3.11+ standard library only.
 """
 import argparse
 import os
@@ -99,7 +99,8 @@ def search_path():
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.parse_args()
+    parser.add_argument('--path-file', type=Path, help='store the PATH entries here, one on each line')
+    args = parser.parse_args()
     wanted = [(name, each) for name, each in definitions() if not (WINDOWS and each.get('not_on_windows'))]
     by_npm = [entry for entry in wanted if install_command(entry[1]['install'])[0] == 'npm']
     others = [entry for entry in wanted if entry not in by_npm]
@@ -118,7 +119,9 @@ def main():
         if not found or code != 0:
             print('\n'.join('    ' + line for line in output.splitlines()[-25:]))
     added = [each for each in path if each not in os.environ['PATH'].split(os.pathsep)]
-    if os.environ.get('GITHUB_PATH'):
+    if args.path_file:
+        args.path_file.write_text(''.join(each + '\n' for each in added), encoding='utf-8')
+    elif os.environ.get('GITHUB_PATH'):
         # The last line becomes the first entry.
         with open(os.environ['GITHUB_PATH'], 'a', encoding='utf-8') as out:
             out.write(''.join(each + '\n' for each in reversed(added)))
