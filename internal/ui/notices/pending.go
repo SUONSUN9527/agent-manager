@@ -11,6 +11,12 @@ type HookFailure struct {
 	Reason  string
 }
 
+// PluginProblem is a plugin that is not running, and why.
+type PluginProblem struct {
+	Plugin string
+	Reason string
+}
+
 // Log is the notice the root holds back: the reason a config.toml of an
 // earlier release was refused, shown as a notice until it is dismissed, and
 // a notice that arrived while the list was not showing.
@@ -18,6 +24,7 @@ type Log struct {
 	ImportError      string
 	Held             string
 	HookFailures     []HookFailure
+	PluginProblems   []PluginProblem
 	HooksConfigError string
 	NotifyNotCarried string
 	NotifyFailed     string

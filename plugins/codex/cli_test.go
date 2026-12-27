@@ -1,14 +1,25 @@
 package codex
 
 import (
+	"os"
 	"strings"
 	"testing"
 
 	"github.com/YoanWai/agent-manager/internal/clitest"
+	"github.com/YoanWai/agent-manager/internal/config"
+	"github.com/YoanWai/agent-manager/internal/plugin"
 	"github.com/YoanWai/agent-manager/internal/status"
 )
 
 func TestMain(m *testing.M) { clitest.Main(m, fakes) }
+
+func CLI() (config.CLI, error) {
+	text, err := os.ReadFile("plugin.lua")
+	if err != nil {
+		return config.CLI{}, err
+	}
+	return plugin.New("codex", string(text)).CLI()
+}
 
 func engine(t *testing.T) *status.Engine {
 	t.Helper()

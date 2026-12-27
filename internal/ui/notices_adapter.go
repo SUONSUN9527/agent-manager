@@ -5,6 +5,7 @@ import (
 
 	"github.com/YoanWai/agent-manager/internal/keybind"
 	"github.com/YoanWai/agent-manager/internal/lifecyclehook"
+	"github.com/YoanWai/agent-manager/internal/plugin"
 	"github.com/YoanWai/agent-manager/internal/store"
 	uieffects "github.com/YoanWai/agent-manager/internal/ui/effects"
 	uinotices "github.com/YoanWai/agent-manager/internal/ui/notices"
@@ -35,11 +36,20 @@ func (m *Model) noticeSources() uinotices.Sources {
 	sources.Store = m.services.store != nil
 	sources.ConfigImportError = m.notices.ImportError
 	sources.HookFailures = m.notices.HookFailures
+	sources.PluginProblems = m.notices.PluginProblems
 	sources.HooksConfigError = m.notices.HooksConfigError
 	sources.NotifyNotCarried = m.notices.NotifyNotCarried
 	sources.NotifyFailed = m.notices.NotifyFailed
 	sources.HooksLog = filepath.Join(m.services.configDir, lifecyclehook.LogFile)
 	return sources
+}
+
+func pluginProblems() []uinotices.PluginProblem {
+	var out []uinotices.PluginProblem
+	for _, problem := range plugin.Problems() {
+		out = append(out, uinotices.PluginProblem(problem))
+	}
+	return out
 }
 
 func hookFailuresFrom(in []store.HookFailure) []uinotices.HookFailure {

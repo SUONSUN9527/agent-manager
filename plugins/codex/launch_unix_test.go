@@ -18,7 +18,7 @@ import (
 // It reports with --spawned, since Codex from npm fires its hooks from the
 // native binary its node launcher spawns below the launched pid.
 func TestCodexAddsHooksForTheLaunchOnly(t *testing.T) {
-	command, err := addHooks(clitest.Target(t), "codex resume abc", map[string]string{})
+	command, err := clitest.Load(t, CLI).Report(clitest.Target(t), "codex resume abc", map[string]string{})
 	testenv.Must(t, err)
 	args, err := exec.Command("sh", "-c", `printarg() { for arg in "$@"; do printf '%s\0' "$arg"; done; }; printarg`+strings.TrimPrefix(command, "codex resume abc")).Output()
 	if err != nil {

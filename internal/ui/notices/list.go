@@ -38,6 +38,7 @@ type Sources struct {
 	WhatsNewFrom      string
 	ConfigImportError string
 	HookFailures      []HookFailure
+	PluginProblems    []PluginProblem
 	HooksConfigError  string
 	NotifyNotCarried  string
 	NotifyFailed      string
@@ -165,6 +166,7 @@ func (p Panel) Active(src Sources) []Notice {
 			Expires:  msg.Expires,
 		})
 	}
+	notices = append(notices, pluginNotices(src)...)
 	notices = append(notices, hookNotices(src)...)
 	if src.ConfigImportError != "" {
 		notices = append(notices, Notice{
@@ -197,6 +199,21 @@ func (p Panel) Active(src Sources) []Notice {
 		return cmp.Or(cmp.Compare(a.Kind, b.Kind), cmp.Compare(pinRank(a), pinRank(b)))
 	})
 	return kept
+}
+
+func pluginNotices(src Sources) []Notice {
+	var notices []Notice
+	for _, problem := range src.PluginProblems {
+		sum := sha256.Sum256([]byte(problem.Reason))
+		notices = append(notices, Notice{
+			ID:       "plugin-" + problem.Plugin + "-" + hex.EncodeToString(sum[:6]),
+			Kind:     KindHeadsUp,
+			Title:    "Plugin " + problem.Plugin + " is not running",
+			Subtitle: problem.Reason,
+			Body:     []string{problem.Reason},
+		})
+	}
+	return notices
 }
 
 func hookNotices(src Sources) []Notice {

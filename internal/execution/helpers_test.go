@@ -649,19 +649,26 @@ func paneRules(tool config.CLI, command string) config.CLI {
 }
 
 // composerFrame names the composer frames captured from one release of a
-// built-in tool, under clis/<tool>/testdata/composer/<version>.
+// built-in tool, under testdata/composer/<version> in the tool's own folder.
 type composerFrame struct {
 	tool, version string
 }
 
 func composerDir(tool, version string) string {
-	return filepath.Join("..", "..", "clis", tool, "testdata", "composer", version)
+	dir := filepath.Join("..", "..", "plugins", tool, "testdata", "composer", version)
+	if _, err := os.Stat(dir); err != nil {
+		dir = filepath.Join("..", "..", "clis", tool, "testdata", "composer", version)
+	}
+	return dir
 }
 
 func composerFrames(t *testing.T) []composerFrame {
 	t.Helper()
 	captured, err := filepath.Glob(filepath.Join(composerDir("*", "*"), "carets"))
 	testenv.Must(t, err)
+	fromPlugins, err := filepath.Glob(filepath.Join("..", "..", "plugins", "*", "testdata", "composer", "*", "carets"))
+	testenv.Must(t, err)
+	captured = append(captured, fromPlugins...)
 	if len(captured) < 7 {
 		t.Fatalf("composers to replay = %q, want the seven captured so far", captured)
 	}

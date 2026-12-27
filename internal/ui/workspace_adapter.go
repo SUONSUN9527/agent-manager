@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -330,6 +331,9 @@ func (m *Model) routeRefreshMsg(msg tea.Msg) (tea.Model, tea.Cmd, bool) {
 	switch msg := msg.(type) {
 	case refreshMsg:
 		m.notices.HookFailures = hookFailuresFrom(msg.hookFailures)
+		if problems := pluginProblems(); !slices.Equal(problems, m.notices.PluginProblems) {
+			m.applyNotices(func() { m.notices.PluginProblems = problems })
+		}
 		m.notices.HooksConfigError = msg.hooksConfigError
 		m.notices.NotifyNotCarried = msg.notifyNotCarried
 		m.notices.NotifyFailed = msg.notifyFailed

@@ -24,7 +24,7 @@ FAKE_CLI = 'command-code'
 FAKE_BIN = 'cmd'
 # The stand-in takes the CLI's place on PATH, and hidden_tools keeps every
 # other CLI out of the pickers.
-HIDDEN_TOOLS = [folder.parent.name for folder in ROOT.glob('clis/*/cli.toml')
+HIDDEN_TOOLS = [folder.parent.name for folder in [*ROOT.glob('clis/*/cli.toml'), *ROOT.glob('plugins/*/plugin.lua')]
                 if folder.parent.name != FAKE_CLI]
 READY_MARKER = 'fixture-cli ready'
 SESSION_NAME = 'fixagent'

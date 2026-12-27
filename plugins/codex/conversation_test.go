@@ -1,6 +1,7 @@
 package codex
 
 import (
+	"os"
 	"path/filepath"
 	"testing"
 	"time"
@@ -13,7 +14,7 @@ import (
 func freshStore(t *testing.T) (store agentsession.Store, root string) {
 	t.Helper()
 	t.Setenv("CODEX_HOME", t.TempDir())
-	return clitest.Load(t, CLI).Conversations, sessionsDir(agentsession.ManagerEnv)
+	return clitest.Load(t, CLI).Conversations, filepath.Join(os.Getenv("CODEX_HOME"), "sessions")
 }
 
 func rollout(sessionID, cwd string) string {

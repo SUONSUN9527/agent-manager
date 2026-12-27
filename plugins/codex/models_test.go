@@ -53,7 +53,7 @@ func serveModels() error {
 // refused, the hidden one left out, and the second page followed.
 func TestReaderTakesEveryValueFromTheCLI(t *testing.T) {
 	levels := []string{"low", "medium", "high", "xhigh", "max", "ultra"}
-	clitest.WantModels(t, readModels, "codex", catalog.Catalog{Models: []catalog.Model{
+	clitest.WantModels(t, clitest.Load(t, CLI).Models, "codex", catalog.Catalog{Models: []catalog.Model{
 		{ID: "gpt-6.1-sol", Label: "GPT-6.1-Sol", Efforts: levels, DefaultEffort: "low", Default: true},
 		{ID: "gpt-6-astra", Label: "GPT-6-Astra", Efforts: levels, DefaultEffort: "low"},
 		{ID: "gpt-6-sol", Label: "GPT-6-Sol", Efforts: levels, DefaultEffort: "medium"},
@@ -61,7 +61,7 @@ func TestReaderTakesEveryValueFromTheCLI(t *testing.T) {
 }
 
 func TestAReaderThatFailsSaysWhy(t *testing.T) {
-	if _, err := clitest.Models(t, readModels, "exit"); err == nil || !strings.Contains(err.Error(), "exited before answering") {
+	if _, err := clitest.Models(t, clitest.Load(t, CLI).Models, "exit"); err == nil || !strings.Contains(err.Error(), "exited before answering") {
 		t.Fatalf("exit err = %v", err)
 	}
 }
