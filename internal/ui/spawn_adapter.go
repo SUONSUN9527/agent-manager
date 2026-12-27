@@ -578,7 +578,7 @@ func (m *Model) commitSpawn(request uilaunch.Request, sess store.Session) {
 	if request.AutoNamed {
 		m.ledger.lifecycle.AwaitRename(sess.ID, sess.Name, request.Prompt)
 	}
-	if request.Kind != uilaunch.Shell && request.Kind != uilaunch.Import {
+	if request.Kind == uilaunch.Form || request.Kind == uilaunch.Quick {
 		m.ledger.spawner.RememberSpawn(request.ToolName, request.PickWorktree)
 		spawn.RememberModel(m.spawnHost(), request.ToolName, spawn.Pick(request.Choice))
 		// The pick is the Settings default from now on, so the next form,
@@ -598,7 +598,7 @@ func (m *Model) commitSpawn(request uilaunch.Request, sess store.Session) {
 			m.closeForm()
 			reveal = true
 		}
-	case uilaunch.Import:
+	case uilaunch.Import, uilaunch.Plugin:
 		reveal = m.base == baseList && !m.focused() && !m.cardOpen()
 	}
 	m.rebuildRows()

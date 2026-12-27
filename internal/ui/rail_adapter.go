@@ -329,7 +329,7 @@ func (m *Model) viewLegend() legendSection {
 	default:
 		ctx.Unread = [2]string{glyph, label}
 	}
-	return legendOf(m.rail.ViewLegend(ctx))
+	return m.withPanelKeys(legendOf(m.rail.ViewLegend(ctx)))
 }
 
 // legendReference is every footer the cursor or the messages alert can
@@ -371,7 +371,7 @@ func (m *Model) legendReference() [][]legendSection {
 	}
 	widestView := func(ctx uirail.LegendContext) legendSection {
 		ctx.Widest = true
-		return legendOf(m.rail.ViewLegend(ctx))
+		return m.withPanelKeys(legendOf(m.rail.ViewLegend(ctx)))
 	}
 	views := []legendSection{widestView(ctx)}
 	if glyph := m.listGlyph(keybind.Messages); glyph != "" {

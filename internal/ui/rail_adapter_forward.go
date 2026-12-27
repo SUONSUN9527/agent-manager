@@ -136,7 +136,7 @@ func (m *Model) closeInputFreeLayers() []tea.Cmd {
 func (m *Model) inputFreeLayerOpen() bool {
 	if top, ok := m.top(); ok {
 		switch top.(type) {
-		case *uihelp.Surface, *uinotices.Surface, *uigeometry.Surface:
+		case *uihelp.Surface, *uinotices.Surface, *uigeometry.Surface, *panelSurface:
 			return true
 		}
 		return false

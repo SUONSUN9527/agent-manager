@@ -70,6 +70,32 @@ func (r *run) api() rt.Value {
 		}),
 		"files", r.host("am.files", r.files),
 		"first_record", r.host("am.first_record", r.firstRecord),
+		"from_json", r.host("am.from_json", func(args []rt.Value) ([]rt.Value, error) {
+			text, err := textArg(args, 0, "the JSON to read")
+			if err != nil {
+				return nil, err
+			}
+			decoder := json.NewDecoder(strings.NewReader(text))
+			decoder.UseNumber()
+			var value any
+			if err := decoder.Decode(&value); err != nil {
+				return nil, &luaError{"not JSON: " + err.Error()}
+			}
+			return []rt.Value{r.toLua(value)}, nil
+		}),
+		"panel", r.host("am.panel", func(args []rt.Value) ([]rt.Value, error) {
+			if len(args) == 0 || args[0].Type() != rt.TableType || r.panel != nil {
+				return nil, &luaError{"am.panel takes one table, once per plugin"}
+			}
+			r.panel = args[0].AsTable()
+			return nil, nil
+		}),
+		"sessions", r.inPanel("am.sessions", r.sessions),
+		"selected", r.inPanel("am.selected", r.selected),
+		"run", r.inPanel("am.run", r.runProgram),
+		"confirm", r.inPanel("am.confirm", r.confirm),
+		"focus", r.inPanel("am.focus", r.focus),
+		"spawn", r.inPanel("am.spawn", r.spawn),
 	))
 }
 

@@ -40,7 +40,7 @@ func (m *Model) listClear() bool {
 	}
 	for _, s := range m.surfaces {
 		switch s.(type) {
-		case *uiquick.Surface, *uigeometry.Surface:
+		case *uiquick.Surface, *uigeometry.Surface, *panelSurface:
 		default:
 			return false
 		}

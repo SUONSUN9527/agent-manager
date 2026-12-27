@@ -239,6 +239,9 @@ func helpSections(ctx Context) []helpSection {
 			{"esc", "close"},
 		}},
 	}
+	for _, p := range ctx.Panels {
+		sections = append(sections, helpSection{title: p.Title, rows: p.Keys})
+	}
 	return formatSections(sections, ctx.Glyphs.Mode)
 }
 

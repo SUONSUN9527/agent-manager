@@ -317,6 +317,9 @@ func (m *Model) footer() legend {
 	if s, ok := surfaceOf[*uidialogs.RenameSurface](m); ok {
 		return m.transientFooter(legendSection{Title: "Rename", Pairs: s.Footer()})
 	}
+	if s, ok := surfaceOf[*panelSurface](m); ok {
+		return m.transientFooter(legendSection{Title: m.panel.live.Title, Pairs: s.Footer()})
+	}
 	if m.focused() {
 		return footer.Transient(footer.Focused(m.focusFooter()))
 	}

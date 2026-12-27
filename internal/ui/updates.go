@@ -29,6 +29,7 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		mm.flushPendingNotice()
 		// Before the paint: the choice still points into the old list.
 		catalog := mm.followChoiceEnv()
+		mm.syncPanel()
 		if !mm.layout.keepFrame {
 			mm.prepareFrame()
 		}
@@ -61,6 +62,7 @@ var messageRoutes = []func(*Model, tea.Msg) (tea.Model, tea.Cmd, bool){
 	(*Model).routeEditorMsg,
 	(*Model).routeStatusMsg,
 	(*Model).routeConnectionMsg,
+	(*Model).routePanelMsg,
 }
 
 func (m *Model) handleMsg(msg tea.Msg) (tea.Model, tea.Cmd) {

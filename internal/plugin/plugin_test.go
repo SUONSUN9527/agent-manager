@@ -2,6 +2,7 @@ package plugin
 
 import (
 	"io/fs"
+	"runtime/debug"
 	"slices"
 	"strings"
 	"testing"
@@ -18,6 +19,12 @@ func load(t *testing.T, body string) (Plugin, agentsession.Store) {
 	cli, err := p.CLI()
 	testenv.Must(t, err)
 	return p, cli.Conversations
+}
+
+// underRace reports the race detector, which slows Lua down some twentyfold.
+func underRace() bool {
+	info, _ := debug.ReadBuildInfo()
+	return info != nil && slices.Contains(info.Settings, debug.BuildSetting{Key: "-race", Value: "true"})
 }
 
 // Status for every session is read on one goroutine, so whatever a plugin does
@@ -38,7 +45,7 @@ func TestABadStepIsCutOffAndNamed(t *testing.T) {
 			p, store := load(t, tc.body)
 			start := time.Now()
 			_, err := store.Snapshot(agentsession.Launch{Cwd: t.TempDir()})
-			if took := time.Since(start); took > 1500*time.Millisecond {
+			if took := time.Since(start); took > 1500*time.Millisecond && !underRace() {
 				t.Errorf("took %s", took)
 			}
 			if err == nil || !strings.Contains(err.Error(), tc.want) || !strings.Contains(err.Error(), `"`+p.Name+`"`) {
@@ -98,7 +105,7 @@ func TestAMistakeInAPluginIsNamedWhenItLoads(t *testing.T) {
 		"nested-key":       {`am.cli({ rules = { { state = "waiting", patern = "x" } } })`, `rules[1]: unknown key "patern"`},
 		"function":         {`am.cli({ modles = function() end })`, `no function named "modles"`},
 		"type":             {`am.cli({ command = 5 })`, "command: want a string, got a number"},
-		"nothing":          {``, "never calls am.cli"},
+		"nothing":          {``, "calls neither am.cli nor am.panel"},
 		"loop":             {`while true do end`, "kept running without finishing"},
 		"../escape; touch": {`am.cli({})`, "a name takes"},
 		"terminal":         {`am.cli({})`, "a name takes"},

@@ -45,6 +45,15 @@ func (h helpHost) ReviewRows() [][2]string {
 	return uireview.HelpRows(h.services.listKeys.Binding(keybind.Help), h.prefs.glyphMode)
 }
 
+func (h helpHost) Panels() []uihelp.Panel {
+	var panels []uihelp.Panel
+	for _, p := range h.panel.offered {
+		keys := append([][2]string{{p.Key, "open or close it"}}, p.Keys...)
+		panels = append(panels, uihelp.Panel{Title: "plugin panel: " + p.Title, Keys: append(keys, [2]string{"esc", "back to the list, the panel stays"})})
+	}
+	return panels
+}
+
 func (h helpHost) CursorMarker() string { return uiframe.CursorMarker }
 
 func (h helpHost) Context(width int) uihelp.Context { return uihelp.ContextFor(h, width) }

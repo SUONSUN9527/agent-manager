@@ -309,6 +309,9 @@ func (m *Model) listMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 	if m.rail.Reordering() || m.rail.MenuOpen() {
 		return m.applyRailDecision(m.rail.Mouse(msg, m.layout.displayedRail, ctx))
 	}
+	if cmd, ok := m.panelMouse(msg); ok {
+		return m, cmd
+	}
 	if tea.MouseEvent(msg).IsWheel() {
 		return m.listWheel(msg, ctx)
 	}

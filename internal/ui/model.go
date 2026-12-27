@@ -256,6 +256,7 @@ func newView(deps Dependencies, version string) (*Model, error) {
 	} else {
 		model.prefs.glyphMode = presentation.GlyphMode(glyph.Value)
 	}
+	model.loadPanels()
 	model.openStartupGreeting()
 	model.release.IndexRanges()
 	model.review = uireview.New(model.defaultSplitLayout())

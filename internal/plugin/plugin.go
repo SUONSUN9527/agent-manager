@@ -60,6 +60,13 @@ func Find(dir fs.FS) ([]Plugin, error) {
 	return found, nil
 }
 
+func (p Plugin) checkName() error {
+	if !validName.MatchString(p.Name) || p.Name == config.TerminalTool {
+		return fmt.Errorf("plugin %q: a name takes lowercase letters, digits and dashes", p.Name)
+	}
+	return nil
+}
+
 // steps are the functions a CLI plugin can have, each with the config.Adapter
 // field it fills.
 var steps = map[string]func(Plugin, *config.Adapter){
@@ -70,15 +77,23 @@ var steps = map[string]func(Plugin, *config.Adapter){
 	"models":        func(p Plugin, a *config.Adapter) { a.Models = p.models },
 }
 
+// ErrNoCLI is what CLI returns for a plugin that only adds a panel.
+var ErrNoCLI = errors.New("the plugin registers no CLI")
+
 // CLI runs the plugin and returns the CLI it registers.
 func (p Plugin) CLI() (config.CLI, error) {
 	var cli config.CLI
-	if !validName.MatchString(p.Name) || p.Name == config.TerminalTool {
-		return cli, fmt.Errorf("plugin %q: a name takes lowercase letters, digits and dashes", p.Name)
+	if err := p.checkName(); err != nil {
+		return cli, err
 	}
+	panelOnly := false
 	err := call(context.Background(), p.Name, p.text, func(r *run) error {
-		if r.cli == nil {
-			return &luaError{"it never calls am.cli"}
+		switch {
+		case r.cli == nil && r.panel == nil:
+			return &luaError{"it calls neither am.cli nor am.panel"}
+		case r.cli == nil:
+			panelOnly = true
+			return nil
 		}
 		settings := rt.NewTable()
 		if err := each(r.cli, func(key, value rt.Value) error {
@@ -105,6 +120,9 @@ func (p Plugin) CLI() (config.CLI, error) {
 	})
 	if err != nil {
 		return config.CLI{}, fmt.Errorf("plugin %q did not load: %w", p.Name, err)
+	}
+	if panelOnly {
+		return config.CLI{}, ErrNoCLI
 	}
 	return cli, nil
 }
@@ -211,12 +229,19 @@ type Problem struct {
 	Reason string
 }
 
+// pluginStep is one function of a plugin. Each is counted apart, so one that
+// always fails is not covered for by another that works.
+type pluginStep struct {
+	Plugin
+	step string
+}
+
 // health is how each plugin has been doing in this process.
 var health = struct {
 	sync.Mutex
-	failures map[Plugin]int
+	failures map[pluginStep]int
 	problems map[Plugin]Problem
-}{failures: map[Plugin]int{}, problems: map[Plugin]Problem{}}
+}{failures: map[pluginStep]int{}, problems: map[Plugin]Problem{}}
 
 // Problems lists the plugins that did not load or were switched off, by name.
 func Problems() []Problem {
@@ -251,16 +276,17 @@ func (p Plugin) off() error {
 func (p Plugin) judge(step string, err error) error {
 	health.Lock()
 	defer health.Unlock()
+	at := pluginStep{p, step}
 	var own *luaError
 	if !errors.As(err, &own) {
 		if err == nil {
-			delete(health.failures, p)
+			delete(health.failures, at)
 		}
 		return err
 	}
 	err = fmt.Errorf("plugin %q failed in %s: %w", p.Name, step, err)
-	health.failures[p]++
-	if health.failures[p] >= maxFailures {
+	health.failures[at]++
+	if health.failures[at] >= maxFailures {
 		health.problems[p] = Problem{Plugin: p.Name, Reason: fmt.Sprintf("plugin %q is switched off until agent-manager restarts, it failed %d times in a row: %s: %s", p.Name, maxFailures, step, own.reason)}
 	}
 	return err

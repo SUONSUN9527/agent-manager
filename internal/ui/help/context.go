@@ -20,6 +20,7 @@ type Reads interface {
 	Glyphs() Glyphs
 	QuickKeys() QuickKeys
 	ReviewRows() [][2]string
+	Panels() []Panel
 	CursorMarker() string
 	Styles() Styles
 }
@@ -38,5 +39,6 @@ func ContextFor(reads Reads, width int) Context {
 		Styles:       reads.Styles(),
 		CursorMarker: reads.CursorMarker(),
 		ReviewRows:   reads.ReviewRows(),
+		Panels:       reads.Panels(),
 	}
 }

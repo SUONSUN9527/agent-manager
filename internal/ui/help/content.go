@@ -66,6 +66,14 @@ type Context struct {
 	Styles       Styles
 	CursorMarker string
 	ReviewRows   [][2]string
+	Panels       []Panel
+}
+
+// Panel is a plugin's panel: its title and its keys, the one that opens it
+// first.
+type Panel struct {
+	Title string
+	Keys  [][2]string
 }
 
 // Content is the feature-owned dialog body. The root owns viewport geometry

@@ -4,6 +4,7 @@
 package clis
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -80,6 +81,9 @@ func Default() (config.Config, error) {
 	}
 	for _, p := range own {
 		cli, err := p.CLI()
+		if errors.Is(err, plugin.ErrNoCLI) {
+			continue
+		}
 		if err == nil {
 			// The manager compiles every pattern at once, so a bad one is
 			// caught here, while it can still be pinned on its plugin.

@@ -26,6 +26,7 @@ const (
 	Quick
 	Shell
 	Import
+	Plugin
 )
 
 // Request captures everything a spawn needs at dispatch time, so the worker

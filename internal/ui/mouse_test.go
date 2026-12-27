@@ -2248,8 +2248,11 @@ var mouseOpeners = map[string]func(t *testing.T, m *Model){
 	"connections.Surface":      func(t *testing.T, m *Model) { m.openConnectionDialog(remote.Connection{}) },
 	"quick.Surface":            func(t *testing.T, m *Model) { m.applyCmd(t, m.openQuickMode()) },
 	"spawn.Surface":            func(t *testing.T, m *Model) { m.applyCmd(t, m.openForm()) },
-	"geometry.Surface":         func(t *testing.T, m *Model) { m.enterResizeMode() },
-	"focus.Surface":            func(t *testing.T, m *Model) { m.push(newFocusSurface(m)) },
+	"panelSurface": func(t *testing.T, m *Model) {
+		openTestPanel(t, m, `am.panel({ key = "b", view = function() return { "one" } end })`)
+	},
+	"geometry.Surface": func(t *testing.T, m *Model) { m.enterResizeMode() },
+	"focus.Surface":    func(t *testing.T, m *Model) { m.push(newFocusSurface(m)) },
 	"focus.Saved": func(t *testing.T, m *Model) {
 		m.push(newFocusSurface(m))
 		m.push(uifocus.OpenSaved(focusSavedRoot{m}, 0, m.spawnStyles()))

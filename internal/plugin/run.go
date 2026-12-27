@@ -32,13 +32,21 @@ const (
 
 var errTooLong = errors.New("it was stopped, it took too long")
 
-// run is one call into a plugin. Each has a Lua state of its own, so a slow
-// step never holds up another and nothing survives a call that was cut off.
+// run is a Lua state with a plugin's code in it. Each step of a CLI gets one of
+// its own, so a slow step never holds up another. An open panel keeps one until
+// it closes or fails, so nothing survives a call that was cut off.
 type run struct {
 	ctx context.Context
 	lua *rt.Runtime
-	// cli is the table the plugin handed am.cli.
-	cli *rt.Table
+	// cli and panel are the tables the plugin handed am.cli and am.panel.
+	cli   *rt.Table
+	panel *rt.Table
+	// live is the open panel this state draws, nil for any other use.
+	live *Live
+	// life ends with the state, and with it every program am.run started.
+	life context.Context
+	// programs counts what am.run started and has not called back for.
+	programs int
 	// hostErr is the last failure of a host function, kept so the caller gets
 	// the error itself rather than the text Lua carries.
 	hostErr error
@@ -48,19 +56,20 @@ type run struct {
 }
 
 // call loads the plugin's source and hands the state to use, all within one
-// set of limits. A host function's failure comes back as it was; any other
-// error is the plugin's own.
-func call(ctx context.Context, name, source string, use func(*run) error) (err error) {
-	r := &run{ctx: ctx, lua: rt.New(io.Discard)}
-	defer func() {
-		for _, clean := range r.cleanup {
-			clean()
+// set of limits.
+func call(ctx context.Context, name, source string, use func(*run) error) error {
+	r := newRun()
+	defer r.close()
+	return r.within(ctx, func() error {
+		if err := r.load(name, source); err != nil {
+			return err
 		}
-		// A bug in the Lua engine must not take the manager down with it.
-		if broken := recover(); broken != nil {
-			err = &luaError{fmt.Sprintf("the Lua engine failed: %v", broken)}
-		}
-	}()
+		return use(r)
+	})
+}
+
+func newRun() *run {
+	r := &run{lua: rt.New(io.Discard)}
 	for _, lib := range []packagelib.Loader{base.LibLoader, stringlib.LibLoader, tablelib.LibLoader, mathlib.LibLoader, utf8lib.LibLoader} {
 		if table, _ := lib.Load(r.lua); lib.Name != "" {
 			r.lua.SetEnv(r.lua.GlobalEnv(), lib.Name, table)
@@ -70,17 +79,36 @@ func call(ctx context.Context, name, source string, use func(*run) error) (err e
 		r.lua.SetEnv(r.lua.GlobalEnv(), blocking, rt.NilValue)
 	}
 	r.lua.SetEnv(r.lua.GlobalEnv(), "am", r.api())
+	return r
+}
+
+func (r *run) close() {
+	for _, clean := range r.cleanup {
+		clean()
+	}
+}
+
+func (r *run) load(name, source string) error {
+	chunk, err := r.lua.CompileAndLoadLuaChunk(name+"/"+fileName, []byte(source), rt.TableValue(r.lua.GlobalEnv()))
+	if err != nil {
+		return err
+	}
+	_, err = rt.Call1(r.lua.MainThread(), rt.FunctionValue(chunk))
+	return err
+}
+
+// within runs do under a set of limits of its own. A host function's failure
+// comes back as it was; any other error is the plugin's own.
+func (r *run) within(ctx context.Context, do func() error) (err error) {
+	r.ctx, r.hostErr, r.late = ctx, nil, ""
+	defer func() {
+		// A bug in the Lua engine must not take the manager down with it.
+		if broken := recover(); broken != nil {
+			err = &luaError{fmt.Sprintf("the Lua engine failed: %v", broken)}
+		}
+	}()
 	limits := rt.RuntimeContextDef{HardLimits: rt.RuntimeResources{Cpu: tickLimit, Memory: memoryLimit}}
-	_, err = r.lua.MainThread().CallContext(limits, func() error {
-		chunk, err := r.lua.CompileAndLoadLuaChunk(name+"/"+fileName, []byte(source), rt.TableValue(r.lua.GlobalEnv()))
-		if err != nil {
-			return err
-		}
-		if _, err := rt.Call1(r.lua.MainThread(), rt.FunctionValue(chunk)); err != nil {
-			return err
-		}
-		return use(r)
-	})
+	_, err = r.lua.MainThread().CallContext(limits, do)
 	return r.explain(err)
 }
 
