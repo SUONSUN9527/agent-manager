@@ -92,6 +92,31 @@ am.key("z", "nothing", function() end)`,
 	}
 }
 
+// At the start the list is empty until the first refresh, and a timer that ran
+// before it would leave the rows bare for a whole period.
+func TestATimersFirstRoundSeesTheSessions(t *testing.T) {
+	m := buildModel(t)
+	createSession(t, m, "alpha", t.TempDir(), "")
+	m.workspace.sessions = nil
+	m.rebuildRows()
+	offers, err := plugin.Load(fstest.MapFS{"init.lua": {Data: []byte(`
+local seen = 0
+am.every(60, function() seen = #am.sessions() end)
+am.column(function() if seen > 0 then return "saw " .. seen end end)`)}})
+	testenv.Must(t, err)
+	m.takeOffers(offers)
+	m.Init()
+	listing := m.refreshCmd()().(refreshMsg)
+	listing.listedAt = m.freshListingAt()
+	m.routeRefreshMsg(listing)
+	own := m.added.lists[0]
+	t.Cleanup(own.live.Close)
+	drawList(t, m, own)
+	if !strings.Contains(ansi.Strip(preparedView(m)), "saw 1") {
+		t.Fatal("want the cell from the first round")
+	}
+}
+
 // BenchmarkListCells is a repaint of 60 sessions: as it was, with a cell on
 // every row, and with one of them changing each time, which repaints the list.
 func BenchmarkListCells(b *testing.B) {

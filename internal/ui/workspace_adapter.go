@@ -428,6 +428,9 @@ func (m *Model) routeRefreshMsg(msg tea.Msg) (tea.Model, tea.Cmd, bool) {
 		}
 		m.settleInstall()
 		m.rebuildRows()
+		if !staleListing {
+			focusExit = tea.Batch(append(m.startLists(), focusExit)...)
+		}
 		if msg.focusID != "" {
 			_, jump, err := m.bringForward(msg.focusID, forwardClick)
 			if err != nil {

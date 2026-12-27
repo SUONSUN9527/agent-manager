@@ -272,5 +272,5 @@ func (m *Model) Init() tea.Cmd {
 	} else {
 		colors = []tea.Cmd{m.syncPaneTheme(), m.setupOnLaunch()}
 	}
-	return tea.Batch(append(append(colors, m.startLists()...), m.refreshExistingSessionUX, m.release.Check(), m.release.CheckStartupFeed(), uirelease.Tick(), m.bannerTick(), m.workspace.capture.Tick(previewCaptures{m}), m.startStartupTick(), uicomposer.SweepCmd, uicomposer.SweepTick(), uistartup.CheckPaneShell)...)
+	return tea.Batch(append(colors, m.refreshExistingSessionUX, m.release.Check(), m.release.CheckStartupFeed(), uirelease.Tick(), m.bannerTick(), m.workspace.capture.Tick(previewCaptures{m}), m.startStartupTick(), uicomposer.SweepCmd, uicomposer.SweepTick(), uistartup.CheckPaneShell)...)
 }

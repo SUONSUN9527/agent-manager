@@ -148,13 +148,14 @@ func (m *Model) addedKey(msg tea.KeyMsg) bool {
 	return false
 }
 
+// startLists starts what is not running yet, once there is a list to look at.
 func (m *Model) startLists() []tea.Cmd {
 	var cmds []tea.Cmd
-	if len(m.added.lists) > 0 {
-		m.added.world = m.pluginWorld()
-	}
 	for _, added := range m.added.lists {
-		added.live = added.Start(m.added.world)
+		if added.live != nil {
+			continue
+		}
+		added.live = added.Start(m.pluginWorld())
 		cmds = append(cmds, nextPanel(added.live))
 	}
 	return cmds
