@@ -121,19 +121,32 @@ jobs:
           tools/ci-env/install_checks.sh
           python tools/ci-env/layer.py pack --out "$LAYERS/checks" --path "$HOME/checks" --search-path "$HOME/checks/bin"
       - name: Every agent CLI
-        if: contains(matrix.layers, 'clis')
+        if: contains(matrix.layers, 'clis') && runner.os != 'Windows'
         run: |
           go build -o bin/am-real.exe .
           roots=("$HOME" "$(npm prefix --global)")
           if [ "$RUNNER_OS" = macOS ]; then roots+=(/Applications); fi
-          python tools/ci-env/layer.py snapshot --out "$RUNNER_TEMP/before-clis.json" "${roots[@]}"
-          python tools/e2e/install_clis.py --path-file "$RUNNER_TEMP/clis-path"
-          python tools/ci-env/layer.py pack --out "$LAYERS/clis" --since "$RUNNER_TEMP/before-clis.json" --search-path-file "$RUNNER_TEMP/clis-path"
-          python -c 'import sys; print(*reversed(open(sys.argv[1], encoding="utf-8").read().splitlines()), sep="\n")' "$RUNNER_TEMP/clis-path" >> "$GITHUB_PATH"
+          python tools/ci-env/layer.py snapshot --out "$RUNNER_TEMP/before.json" "${roots[@]}"
+          python tools/e2e/install_clis.py --path-file "$RUNNER_TEMP/path"
+          python tools/ci-env/layer.py pack --out "$LAYERS/clis" --since "$RUNNER_TEMP/before.json" --search-path-file "$RUNNER_TEMP/path"
+      # From PowerShell, as users do. Git Bash puts a tar first that some installers cannot use.
+      - name: Every agent CLI
+        if: contains(matrix.layers, 'clis') && runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          go build -o bin/am-real.exe .
+          python tools/ci-env/layer.py snapshot --out "$env:RUNNER_TEMP\before.json" $HOME (npm prefix --global)
+          python tools/e2e/install_clis.py --path-file "$env:RUNNER_TEMP\path"
+          python tools/ci-env/layer.py pack --out "$env:LAYERS\clis" --since "$env:RUNNER_TEMP\before.json" --search-path-file "$env:RUNNER_TEMP\path"
       # A machine whose fresh installation does not work is never stored.
       - name: Drive every agent CLI where it was installed
         if: contains(matrix.layers, 'clis')
-        run: python tools/e2e/real_clis.py --own-home --binary bin/am-real.exe --evidence "$RUNNER_TEMP/evidence"
+        shell: pwsh
+        run: |
+          $entries = @(Get-Content "$env:RUNNER_TEMP/path")
+          $env:PATH = ($entries + $env:PATH) -join [IO.Path]::PathSeparator
+          python tools/e2e/real_clis.py --own-home --binary bin/am-real.exe --evidence "$RUNNER_TEMP/evidence"
       - name: Store the go layer
         if: contains(matrix.layers, 'go')
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -187,7 +200,6 @@ jobs:
         include: ${{ fromJSON(needs.resolve.outputs.build-wsl) }}
     env:
       KEY: ${{ needs.resolve.outputs.key }}
-      WSL_UTF8: '1'
     defaults:
       run:
         shell: pwsh

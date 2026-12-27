@@ -11,6 +11,7 @@ import os
 import subprocess
 import tarfile
 import time
+from collections import Counter
 from pathlib import Path
 
 WINDOWS = os.name == 'nt'
@@ -67,7 +68,7 @@ def listing(roots):
 
 def pack(paths, out, search_path):
     out.mkdir(parents=True, exist_ok=True)
-    links, unreadable, count = [], [], 0
+    links, unreadable, count, sizes = [], [], 0, Counter()
     with open(out / 'layer.tar.zst', 'wb') as target:
         zstd = subprocess.Popen(['zstd', '-q', '-T0', '-3'], stdin=subprocess.PIPE, stdout=target)
         with tarfile.open(fileobj=zstd.stdin, mode='w|', bufsize=1 << 20) as archive:
@@ -79,6 +80,8 @@ def pack(paths, out, search_path):
                 try:
                     archive.add(path, arcname=path.relative_to(ANCHOR).as_posix(), recursive=False)
                     count += 1
+                    if path.is_file() and not is_link(path):
+                        sizes['/'.join(path.relative_to(ANCHOR).parts[:5])] += path.stat().st_size
                 except (PermissionError, FileNotFoundError) as error:
                     unreadable.append(f'{path}: {error}')
         zstd.stdin.close()
@@ -87,6 +90,8 @@ def pack(paths, out, search_path):
     (out / 'layer.json').write_text(json.dumps({'path': search_path, 'links': links}), encoding='utf-8')
     for each in unreadable:
         print(f'left out {each}')
+    for folder, size in sizes.most_common(15):
+        print(f'{size / 1e6:6.0f} MB {folder}')
     print(f'packed {count} paths, {(out / "layer.tar.zst").stat().st_size / 1e6:.0f} MB')
 
 

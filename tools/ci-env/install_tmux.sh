@@ -3,6 +3,9 @@
 set -euo pipefail
 sudo apt-get update
 sudo apt-get install -y bison build-essential libevent-dev libncurses-dev pkg-config
+# The runner image lacks this library, so the builds carry their own.
+mkdir -p "$HOME/tmux/lib"
+cp -P "/usr/lib/$(uname -m)-linux-gnu"/libevent-2.1.so.7* "$HOME/tmux/lib"
 build() {
 	local version=$1 sha256=$2 dir
 	dir=$(mktemp -d)
@@ -10,11 +13,12 @@ build() {
 	echo "$sha256  $dir/tmux.tgz" | sha256sum -c -
 	tar -xzf "$dir/tmux.tgz" -C "$dir"
 	cd "$dir/tmux-$version"
-	./configure --prefix="$HOME/tmux/$version" CFLAGS='-O2 -std=gnu17 -Wno-error -Wno-implicit-function-declaration' >configure.log
+	./configure --prefix="$HOME/tmux/$version" CFLAGS='-O2 -std=gnu17 -Wno-error -Wno-implicit-function-declaration' \
+		LDFLAGS="-Wl,-rpath,$HOME/tmux/lib" >configure.log
 	make -j"$(nproc)" >make.log 2>&1 || { tail -40 make.log; exit 1; }
 	make install >/dev/null
 	test "$("$HOME/tmux/$version/bin/tmux" -V)" = "tmux $version"
-	ldd "$HOME/tmux/$version/bin/tmux"
+	! ldd "$HOME/tmux/$version/bin/tmux" | grep libevent-2 | grep -v "$HOME/tmux/lib"
 }
 build 3.1c 918f7220447bef33a1902d4faff05317afd9db4ae1c9971bef5c787ac6c88386
 build 3.2a 551553a4f82beaa8dadc9256800bcc284d7c000081e47aa6ecbb6ff36eacd05f
