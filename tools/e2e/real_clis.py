@@ -72,7 +72,12 @@ class Drive:
 
     def started(self, session, stays=True):
         def drawn():
-            self.last = self.screen(session)
+            try:
+                self.last = self.screen(session)
+            except RuntimeError as error:
+                # tmux can take longer than the manager waits while the machine starts three CLIs.
+                self.last = str(error)
+                return False
             return len(self.last.split()) >= 3
         # Kiro looks for its service for about a minute before it draws.
         self.until('its first screen', drawn, seconds=150)

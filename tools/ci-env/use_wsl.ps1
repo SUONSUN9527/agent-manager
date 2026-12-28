@@ -11,4 +11,16 @@ if ($machine.EndsWith('.vhdx')) {
 } else {
   wsl --import agent-manager-ci "$Folder\wsl1" $machine --version 1
 }
-wsl --distribution agent-manager-ci --user root --exec uname -r
+# The first start hangs now and then on GitHub's machines.
+foreach ($try in 1..3) {
+  $start = Start-Process wsl -ArgumentList '--distribution agent-manager-ci --user root --exec uname -r' -NoNewWindow -PassThru
+  $null = $start.Handle
+  if ($start.WaitForExit(120000)) {
+    if ($start.ExitCode) { throw "WSL did not start: exit code $($start.ExitCode)" }
+    return
+  }
+  Write-Output "WSL did not start within two minutes, try $try"
+  $start.Kill()
+  wsl --shutdown
+}
+throw 'WSL never started'
