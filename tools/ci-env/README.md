@@ -49,6 +49,8 @@ Go modules added since the last build are downloaded by the job that needs them.
 
 Not covered:
 
+- **The current Copilot on macOS x64.** Releases after 1.0.127 [do not start on an Intel Mac](https://github.com/github/copilot-cli/issues/5782),
+  so `install_clis.py` installs 1.0.127 there until that is fixed.
 - **Signed-in CLIs and model answers.** They need accounts, and a pull request from a fork must not reach any.
 - **Terminal programs** such as Ghostty or Windows Terminal. The scenarios read the frames through tmux and psmux.
 - **The other terminal scenarios on native Windows.** `windows_smoke.py` covers the list, Help, groups, a terminal and the

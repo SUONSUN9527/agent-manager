@@ -6,6 +6,7 @@ installers added, appends them to $GITHUB_PATH, or writes them to --path-file. P
 """
 import argparse
 import os
+import platform
 import shutil
 import subprocess
 import sys
@@ -38,9 +39,12 @@ def install_command(install):
     return ['bash', '-c', install.get('unix_run') or install['unix']]
 
 
-def environment():
+def environment(name):
     # Windows PowerShell started below PowerShell 7 finds the wrong modules through its module path.
     kept = {name: value for name, value in os.environ.items() if name.upper() != 'PSMODULEPATH'}
+    if name == 'copilot' and (platform.system(), platform.machine()) == ('Darwin', 'x86_64'):
+        # Later releases do not start on an Intel Mac: https://github.com/github/copilot-cli/issues/5782
+        kept['VERSION'] = 'v1.0.127'
     return dict(kept, CI='1', KIRO_CLI_SKIP_SETUP='1')
 
 
@@ -57,7 +61,7 @@ def install(entry):
             # A session of its own has no terminal to ask questions on.
             running = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT,
                                        start_new_session=not WINDOWS,
-                                       env=environment())
+                                       env=environment(name))
             try:
                 code = running.wait(timeout=420)
             except subprocess.TimeoutExpired:
