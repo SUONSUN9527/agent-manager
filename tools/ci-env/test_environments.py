@@ -9,10 +9,12 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import environments  # noqa: E402
+import layer  # noqa: E402
 
 
 def artifact(run, created, branch='main', head=1, expired=False):
@@ -117,6 +119,22 @@ class Key(unittest.TestCase):
             third = keys()
             module.write_text('module m\n\ngo 1.28.0\n')
             self.assertTrue({'go', 'base'} <= changed(third) and 'mux' not in changed(third))
+
+
+class RestoreLinks(unittest.TestCase):
+    def restore(self, links):
+        made = []
+        with mock.patch.object(layer, 'link', lambda path, *_: made.append(path)):
+            layer.restore_links(links, lambda target: target == 'release' or target.removesuffix('/bin') in made)
+        return made
+
+    def test_makes_a_junction_after_the_link_its_target_lies_behind(self):
+        self.assertEqual(self.restore([['bin', 'current/bin', True, True], ['tool', 'any', False, False],
+                                       ['current', 'release', True, True]]), ['tool', 'current', 'bin'])
+
+    def test_names_a_junction_to_nothing(self):
+        with self.assertRaisesRegex(SystemExit, 'gone'):
+            self.restore([['bin', 'gone', True, True]])
 
 
 @unittest.skipUnless(shutil.which('zstd'), 'needs zstd')

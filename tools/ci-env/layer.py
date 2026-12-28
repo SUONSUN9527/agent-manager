@@ -119,6 +119,21 @@ def link(path, target, junction, folder):
         path.symlink_to(target, target_is_directory=folder)
 
 
+def restore_links(links, exists=os.path.exists):
+    """Windows makes a junction only to a folder that is there, which can lie behind another link."""
+    waiting = [each for each in links if each[2]]
+    for each in links:
+        if not each[2]:
+            link(*each)
+    while waiting:
+        ready = [each for each in waiting if exists(each[1])]
+        if not ready:
+            raise SystemExit(f'the layer lacks what these point to: {waiting}')
+        for each in ready:
+            link(*each)
+        waiting = [each for each in waiting if each not in ready]
+
+
 def restore(layer):
     began = time.monotonic()
     stored = json.loads((layer / 'layer.json').read_text(encoding='utf-8'))
@@ -129,8 +144,7 @@ def restore(layer):
         zstd.stdout.read()
     if zstd.returncode:
         raise SystemExit('zstd failed')
-    for each in stored['links']:
-        link(*each)
+    restore_links(stored['links'])
     if os.environ.get('GITHUB_PATH'):
         # The last line becomes the first entry.
         with open(os.environ['GITHUB_PATH'], 'a', encoding='utf-8') as out:

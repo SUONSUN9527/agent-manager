@@ -10,8 +10,9 @@ go build -o "$dir/agent-manager" . || exit 1
 failed=0
 run() {
 	script=$1; shift
-	python3 "tools/e2e/$script.py" "$@" --binary "$dir/agent-manager" --artifacts "$dir/$script$(echo "$*" | tr -c 'a-z\n' _)" ||
-		{ echo "FAIL $script $*"; failed=1; }
+	evidence="$dir/$script$(echo "$*" | tr -c 'a-z\n' _)"
+	python3 "tools/e2e/$script.py" "$@" --binary "$dir/agent-manager" --artifacts "$evidence" ||
+		{ find "$evidence" -name '*-failure.txt' -print -exec cat {} +; echo "FAIL $script $*"; failed=1; }
 }
 run smoke
 run scenarios --glyph-mode advanced
