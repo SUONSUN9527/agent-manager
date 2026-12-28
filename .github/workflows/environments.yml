@@ -22,7 +22,7 @@ jobs:
   build:
     if: ${{ !fromJSON(inputs.machine).distribution }}
     runs-on: ${{ fromJSON(inputs.machine).runner }}
-    timeout-minutes: 60
+    timeout-minutes: 120 # The Intel Mac takes over an hour.
     permissions:
       contents: read
       actions: read # Downloads the layers that are reused.
