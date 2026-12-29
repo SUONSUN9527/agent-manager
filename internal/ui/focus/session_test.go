@@ -240,6 +240,11 @@ func TestExtendedKeyPressForwardsTheKeyName(t *testing.T) {
 		"M-Enter":  false,
 		"C-BSpace": true,
 		"S-Tab":    true,
+		// A ctrl key is one control byte, so a pane reads it unguarded.
+		"C-z": false,
+		"C-]": false,
+		"C-@": false,
+		"C-i": false,
 	} {
 		host := &fakeKeyHost{id: "s1", selected: true}
 		focused := &Model{}
@@ -258,7 +263,7 @@ func TestExtendedKeyPressForwardsTheKeyName(t *testing.T) {
 // Shift+Tab and Ctrl+Space are keys a manager binding can take, so the
 // binding fires whichever form the terminal sends.
 func TestExtendedKeyPressRunsABoundManagerKey(t *testing.T) {
-	for name, pressed := range map[string]string{"S-Tab": "shift+tab", "C-Space": "ctrl+@"} {
+	for name, pressed := range map[string]string{"S-Tab": "shift+tab", "C-Space": "ctrl+@", "C-q": "ctrl+q", `C-\`: `ctrl+\`} {
 		host := &fakeKeyHost{id: "s1", selected: true}
 		host.keys.Saved = true
 		focused := &Model{}
@@ -269,6 +274,20 @@ func TestExtendedKeyPressRunsABoundManagerKey(t *testing.T) {
 		}
 		if len(host.pressed) == 0 || host.pressed[0] != pressed {
 			t.Errorf("%s: bindings read %q, want %q", name, host.pressed, pressed)
+		}
+	}
+}
+
+// ctrl+q and ctrl+\ detach from a focused session; sent as CSI u they leave
+// focus the way their control bytes do.
+func TestExtendedKeyPressLeavesOnADetachKey(t *testing.T) {
+	for _, name := range []string{"C-q", `C-\`} {
+		host := &fakeKeyHost{id: "s1", selected: true, keys: Bindings{Detach: true}}
+		focused := &Model{}
+		focused.Enter(EnterContext{SessionID: "s1"})
+		focused.ExtendedKeyPress(host, ExtendedKeyMsg{Name: name})
+		if !host.mode || len(host.writes) != 0 {
+			t.Errorf("%s: left focus = %t, writes = %+v", name, host.mode, host.writes)
 		}
 	}
 }
