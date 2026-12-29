@@ -257,7 +257,7 @@ func (m *Model) prepareRailFrame(width, height int) {
 		MouseDisabled:   m.prefs.mouseDisabled,
 		Focused:         m.focused(),
 		EnterFocuses:    m.enterFocuses(),
-		StartupPhase:    m.startup.LoadPhase,
+		LoaderPhase:     m.startup.LoadPhase,
 		CursorMarker:    uiframe.CursorMarker,
 		Rename:          rename,
 		Foot:            foot,

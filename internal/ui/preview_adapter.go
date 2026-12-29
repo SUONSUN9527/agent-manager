@@ -136,7 +136,18 @@ func (m *Model) reviewNeedsLoader() bool {
 	return fd != nil && !fd.Loaded() && !m.diffFileHidden(fd)
 }
 
+// needsLoaderTick reports whether anything on screen is animating: a starting
+// row, the boot ring, a loading review, a working row's turning dot (or the
+// loader its reply cell spins while it has no line yet), an in-flight
+// lifecycle action or a remote job.
 func (m *Model) needsLoaderTick() bool {
+	return m.needsFastLoader() || m.rail.HasStatus(status.Working)
+}
+
+// needsFastLoader reports whether something animating earns the startup frame
+// time. A working row alone does not: its dot turns at the slower working
+// rate, so a long list of them does not repaint the whole frame at 80ms.
+func (m *Model) needsFastLoader() bool {
 	return m.startup.Booting || m.rail.HasStatus(status.Starting) || m.reviewNeedsLoader() || m.rail.HasWorkingLoader() || len(m.ledger.lifecycle.Pending) > 0 || len(m.remoteLifecycleJobs()) > 0
 }
 

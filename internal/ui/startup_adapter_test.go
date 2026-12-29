@@ -138,6 +138,47 @@ func TestStartingSessionGlyphMovesOnTheStartupTick(t *testing.T) {
 	}
 }
 
+// A working row's dot turns on the tick even after the agent drew a reply line
+// to quote, which used to stop the tick and leave the row looking hung.
+func TestWorkingSessionGlyphMovesOnTheTickWithAReplyLine(t *testing.T) {
+	m := previewModel(status.Working, blankCapture)
+	m.workspace.paneLines = map[string]string{"boot": "Running tests…"}
+	m.rebuildRows()
+	if !m.needsLoaderTick() {
+		t.Fatal("a working row with a reply line did not keep the tick alive")
+	}
+	first := ansi.Strip(m.sessionGlyph(railSelectedSession(m)))
+	m.Update(uistartup.TickMsg{})
+	second := ansi.Strip(m.sessionGlyph(railSelectedSession(m)))
+	if first == second {
+		t.Fatalf("working glyph stayed on %q", first)
+	}
+	if second == m.glyphs().StatusGlyph(status.Working) {
+		t.Fatal("working glyph never left its resting frame")
+	}
+}
+
+// A working row alone earns the slower working frame time; a starting row or
+// the boot ring still runs at the startup rate, so its spinner stays smooth.
+func TestWorkingTickRunsAtTheSlowerWorkingRate(t *testing.T) {
+	host := func(m *Model) startupRoot { return startupRoot{m} }
+	m := previewModel(status.Working, blankCapture)
+	m.workspace.paneLines = map[string]string{"boot": "Running tests…"}
+	m.rebuildRows()
+	if got := host(m).TickInterval(); got != uistartup.WorkingInterval {
+		t.Fatalf("working-only interval = %v, want %v", got, uistartup.WorkingInterval)
+	}
+	setRailSessionStatus(m, "boot", status.Starting)
+	if got := host(m).TickInterval(); got != uistartup.LoaderInterval {
+		t.Fatalf("interval with a starting row = %v, want %v", got, uistartup.LoaderInterval)
+	}
+	setRailSessionStatus(m, "boot", status.Working)
+	m.startup.Booting = true
+	if got := host(m).TickInterval(); got != uistartup.LoaderInterval {
+		t.Fatalf("interval while booting = %v, want %v", got, uistartup.LoaderInterval)
+	}
+}
+
 func TestBootShowsFullScreenRing(t *testing.T) {
 	m := shotModel()
 	m.startup.Booting = true
