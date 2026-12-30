@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/YoanWai/agent-manager/internal/lifecyclehook"
 	"github.com/YoanWai/agent-manager/internal/status"
 	"github.com/YoanWai/agent-manager/internal/store"
 	"github.com/google/uuid"
@@ -60,11 +61,17 @@ func TestReservationsSurfaceOverlapWithoutBlockingIt(t *testing.T) {
 // names the holder and its note so the caller can message it.
 func TestStrictReserveTakesNoLeaseAndNamesTheHolder(t *testing.T) {
 	h := newStoreSessionHarness(t)
+	rec := &lifecyclehook.Recorder{}
+	h.sessions.events = rec
 	rivalID := h.addSessionRow(t, "rival")
 
 	if _, err := h.sessions.Reserve(h.caller.ID, []string{"internal/store/*.go"}, "", "adding the inbox table", 0, false); err != nil {
 		t.Fatalf("Reserve: %v", err)
 	}
+	if events := rec.Events(); len(events) != 1 {
+		t.Fatalf("the first lease emitted %+v, want one reservation event", events)
+	}
+	rec.Reset()
 	refused, err := h.sessions.Reserve(rivalID, []string{"internal/store/store.go", "docs/usage.md"}, "", "", 0, true)
 	var conflict *ReserveConflictError
 	if !errors.As(err, &conflict) {
@@ -80,6 +87,9 @@ func TestStrictReserveTakesNoLeaseAndNamesTheHolder(t *testing.T) {
 		if !strings.Contains(err.Error(), want) {
 			t.Fatalf("error missing %q: %q", want, err.Error())
 		}
+	}
+	if extra := rec.Events(); len(extra) != 0 {
+		t.Fatalf("a refused reserve emitted %+v", extra)
 	}
 	listed, err := h.sessions.Reservations(rivalID)
 	if err != nil {
