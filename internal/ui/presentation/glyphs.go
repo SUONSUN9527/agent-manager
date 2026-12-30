@@ -48,8 +48,6 @@ var advancedWorkingFrames = [...]string{"◐", "◓", "◑", "◒"}
 // so no frame looks finished.
 var nerdWorkingFrames = [...]string{"\U000F0A9E", "\U000F0A9F", "\U000F0AA0", "\U000F0AA1", "\U000F0AA2", "\U000F0AA3", "\U000F0AA4"}
 
-// WorkingFrame is the dot a working row draws at phase, for a row that is
-// repainting often enough to turn it.
 func (g GlyphSet) WorkingFrame(phase int) string {
 	return g.WorkingFrames[phase%len(g.WorkingFrames)]
 }

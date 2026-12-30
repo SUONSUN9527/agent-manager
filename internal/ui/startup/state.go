@@ -9,9 +9,8 @@ import (
 // LoaderInterval is the loader animation's frame time while rows start.
 const LoaderInterval = 80 * time.Millisecond
 
-// WorkingInterval is the working dot's frame time. It is slower than the
-// loader's so a long list of working rows does not repaint the whole frame at
-// the startup rate.
+// WorkingInterval is slower than the loader's so a long list of working rows
+// does not repaint the whole frame at the startup rate.
 const WorkingInterval = 250 * time.Millisecond
 
 type TickMsg struct{}
@@ -32,9 +31,6 @@ type State struct {
 
 type Host interface {
 	LoaderNeeded() bool
-	// TickInterval is the frame time the next tick should wait: the startup
-	// rate while a loader is on screen, the slower working-dot rate when
-	// only a working row's dot is turning.
 	TickInterval() time.Duration
 	ReportWarn(text string)
 }

@@ -28,9 +28,6 @@ type startupRoot struct{ *Model }
 
 func (h startupRoot) LoaderNeeded() bool { return h.env.colorStartup.active || h.needsLoaderTick() }
 
-// TickInterval picks the frame time the next tick waits: the startup rate
-// while a loader is on screen, the slower working rate while only working
-// rows' dots are turning.
 func (h startupRoot) TickInterval() time.Duration {
 	if h.env.colorStartup.active || h.needsFastLoader() {
 		return uistartup.LoaderInterval
