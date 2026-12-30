@@ -141,7 +141,7 @@ func (s *Model) ExtendedKeyPress(h KeyHost, msg ExtendedKeyMsg) tea.Cmd {
 		return h.Leave()
 	}
 	if key, ok := BindableKey(msg.Name); ok {
-		if keys := h.Bindings(key.String()); keys.Saved || keys.Detach || keys.Editor || keys.Review || keys.Resize || (key.Type == tea.KeyEnter && !key.Alt) {
+		if keys := h.Bindings(key.String()); keys.Saved || keys.Detach || keys.Editor || keys.Review || keys.Resize || key.Type == tea.KeyEnter {
 			_, cmd := s.KeyPress(h, key)
 			return cmd
 		}
