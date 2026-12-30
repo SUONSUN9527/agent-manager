@@ -278,6 +278,23 @@ func TestExtendedKeyPressRunsABoundManagerKey(t *testing.T) {
 	}
 }
 
+// ctrl+m sent as its own code point is the carriage return Enter spells, so
+// it submits through the legacy Enter path instead of going out as a bare
+// key name with no submit behind it.
+func TestExtendedKeyPressSubmitsOnCtrlM(t *testing.T) {
+	host := &fakeKeyHost{id: "s1", selected: true}
+	focused := &Model{}
+	focused.Enter(EnterContext{SessionID: "s1"})
+	focused.ExtendedKeyPress(host, ExtendedKeyMsg{Name: "C-m"})
+	if len(host.writes) != 1 {
+		t.Fatalf("writes = %+v", host.writes)
+	}
+	write := host.writes[0]
+	if write.Kind != WriteKeys || write.Name != "Enter" || !write.Submit || write.ExtendedOnly {
+		t.Fatalf("ctrl+m write = %+v, want a submitted Enter", write)
+	}
+}
+
 // ctrl+q and ctrl+\ detach from a focused session; sent as CSI u they leave
 // focus the way their control bytes do.
 func TestExtendedKeyPressLeavesOnADetachKey(t *testing.T) {
