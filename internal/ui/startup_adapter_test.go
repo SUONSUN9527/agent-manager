@@ -10,6 +10,7 @@ import (
 	"github.com/YoanWai/agent-manager/internal/git"
 	"github.com/YoanWai/agent-manager/internal/status"
 	"github.com/YoanWai/agent-manager/internal/store"
+	uirail "github.com/YoanWai/agent-manager/internal/ui/rail"
 	uireview "github.com/YoanWai/agent-manager/internal/ui/review"
 	uistartup "github.com/YoanWai/agent-manager/internal/ui/startup"
 	"github.com/charmbracelet/x/ansi"
@@ -155,6 +156,26 @@ func TestWorkingSessionGlyphMovesOnTheTickWithAReplyLine(t *testing.T) {
 	}
 	if second == m.glyphs().StatusGlyph(status.Working) {
 		t.Fatal("working glyph never left its resting frame")
+	}
+}
+
+// A rail decision that brings a working row into view, as an unfold or a
+// filter does, starts the dot's tick without waiting for the next poll; a
+// decision that changes nothing still asks for no command.
+func TestRailDecisionStartsTheWorkingTick(t *testing.T) {
+	m := previewModel(status.Working, blankCapture)
+	m.rebuildRows()
+	m.startup.Animating = false
+	if !m.rail.HasStatus(status.Working) {
+		t.Fatal("test setup: the rail should hold a working row")
+	}
+	if _, cmd := m.applyRailDecision(uirail.Decision{}); cmd != nil {
+		t.Fatal("an empty rail decision returned a command")
+	}
+	updated, cmd := m.applyRailDecision(uirail.Decision{Mutations: []uirail.Mutation{{Kind: uirail.SaveCollapsed}}})
+	*m = *updated.(*Model)
+	if !m.startup.Animating || cmd == nil {
+		t.Fatal("a rail decision with a working row in view did not start the tick")
 	}
 }
 

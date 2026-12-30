@@ -400,6 +400,14 @@ func legendOf(legend uirail.Legend) legendSection {
 
 func (m *Model) applyRailDecision(decision uirail.Decision) (tea.Model, tea.Cmd) {
 	var commands []tea.Cmd
+	// A fold, an unfold, a filter or a move to a row that was out of view
+	// changes which rows the rail shows: a working row that just came into
+	// view starts the tick for its dot without waiting for the next poll. A
+	// decision that only consumed a click on the rail's chrome asks for
+	// nothing.
+	if len(decision.Mutations) > 0 || decision.SelectionChanged || decision.SelectionEffect != uirail.SelectionEffectNone || decision.Refresh {
+		commands = append(commands, m.startStartupTick())
+	}
 	if decision.Error != "" {
 		m.reportErr(decision.Error)
 	}
