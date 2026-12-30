@@ -1029,6 +1029,21 @@ func TestPollRefreshesEachHostOnceAtATimeOffTheUpdatePath(t *testing.T) {
 	}
 }
 
+// A remote refresh that brings a working row into the list starts the dot's
+// tick, as a local refresh does; the tick is what turns the dot.
+func TestRemoteRefreshStartsTheWorkingTick(t *testing.T) {
+	fake := &fakeSSH{}
+	m := listedModel(t, fake)
+	m.startup.Animating = false
+	snapshot := boxSnapshot()
+	snapshot.Sessions[0].Status = "working"
+	fake.snapshot = snapshot
+	m.applyTestMsg(t, m.ssh.PollHost("box")())
+	if !m.startup.Animating {
+		t.Fatal("a working row from a remote host did not start the tick")
+	}
+}
+
 func TestOfflineHostKeepsItsLastRows(t *testing.T) {
 	fake := &fakeSSH{}
 	m := connectedModel(t, fake)
