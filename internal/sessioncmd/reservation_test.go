@@ -83,7 +83,7 @@ func TestStrictReserveTakesNoLeaseAndNamesTheHolder(t *testing.T) {
 	if len(conflict.Conflicts) != 1 || conflict.Conflicts[0].Note != "adding the inbox table" {
 		t.Fatalf("error carries %+v, want the one clash with its note", conflict.Conflicts)
 	}
-	for _, want := range []string{"no lease taken", "calling-agent", "adding the inbox table", "internal/store/*.go"} {
+	for _, want := range []string{"no lease taken", "calling-agent", "adding the inbox table", filepath.Join("internal", "store", "*.go")} {
 		if !strings.Contains(err.Error(), want) {
 			t.Fatalf("error missing %q: %q", want, err.Error())
 		}
